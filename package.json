@@ -21,18 +21,18 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@devvit/start": "0.15.0",
-    "@devvit/web": "0.15.0",
+    "@devvit/start": "0.15.3",
+    "@devvit/web": "0.15.3",
     "@hono/node-server": "^2.1.1",
-    "devvit": "0.15.0",
     "hono": "4.13.13"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "^24.13.3",
+    "devvit": "^0.15.3",
     "eslint": "10.12.0",
     "prettier": "3.9.9",
-    "typescript": "5.8.3",
+    "typescript": "6.0.2",
     "typescript-eslint": "8.71.1",
     "vite": "8.3.3"
   }
