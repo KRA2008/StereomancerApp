@@ -1,12 +1,11 @@
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { createServer, getServerPort } from '@devvit/web/server';
-import type { TaskRequest, TaskResponse } from "@devvit/web/server";
-import { context, reddit } from '@devvit/web/server';
-import type {
-  OnCommentCreateRequest,
-  TriggerResponse,
-} from '@devvit/web/shared';
+import type { TaskResponse } from "@devvit/web/server";
+import { reddit, context } from '@devvit/web/server';
+import { redis } from '@devvit/redis';
+import { Image } from 'imagescript';
+
 
 // Root app for all HTTP endpoints served by the Devvit Web server bundle.
 const app = new Hono();
@@ -14,6 +13,9 @@ const app = new Hono();
 const crossviewSubName = "stereomancerapp_dev";
 const parallelviewSubName = "h84fs78FSDh83fsH87sf7";
 const anaglyphSubName = "later"
+
+//const processedRecordLifespanSeconds = 180 * 24 * 60 * 60; //TODO: long remember time in prod
+const processedRecordLifespanSeconds = 60 * 60;
 
 // Mount public API router (template placeholder).
 //app.route('/api', api);
@@ -42,40 +44,74 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
     //TODO: double origin and single destination
   }
 
-  var originPosts = await reddit.getTopPosts({
+  // var sourcePosts = await reddit.getTopPosts({ //TODO: switch back to this when more mature
+  //   subredditName: originSubName,
+  //   limit: 100,
+  //   timeframe: "week"
+  // });  
+  
+  var sourcePosts = await reddit.getNewPosts({
     subredditName: originSubName,
-    limit: 100,
-    timeframe: "week"
+    limit: 100
   });
 
   var destinationPosts = await reddit.getNewPosts({
     subredditName: destinationSubName,
-    limit: 100
+    limit: 1000
   });
 
-  console.log("originPosts count: " + (await originPosts.all()).length);
+  console.log("context appSlug: " + context.appSlug);
+  console.log("sourcePosts count: " + (await sourcePosts.all()).length);
   console.log("destinationPosts count: " + (await destinationPosts.all()).length);
 
-  for await (var originPost of originPosts) {
-    var skipPost = false;
+  for await (var sourcePost of sourcePosts) {
+
+    var postAlreadyConverted = false;
     for await (var destinationPost of destinationPosts) {
-      if (originPost.title === destinationPost.title) { //TODO: title similarity comparison, maybe also image, maybe scope to user only, etc
-        skipPost = true;
+      if (sourcePost.title === destinationPost.title) { //TODO: title similarity comparison, maybe also image, maybe scope to user only, etc
+        postAlreadyConverted = true;
         break;
       }
     }
-    if (skipPost) {
+    if (postAlreadyConverted) {
+      console.log("post already converted: " + sourcePost.title);
       continue;
     }
-    for await (var comment of originPost.comments) {
-      if (comment.authorName === context.appSlug) {
-        skipPost = true;
-        break;
+
+    //TODO: figure out howt to filter out videos which apparently create a gallery thumbnail
+    var gallery = sourcePost.gallery;
+    var compatibleItems = [];
+    for (var galleryItem of gallery) {
+      if (galleryItem.url.includes(".jpeg") || 
+      galleryItem.url.includes(".jpg") ||
+      galleryItem.url.includes(".png")) {
+        compatibleItems.push(galleryItem);
+        console.log("compatible item found: " + galleryItem.url);
       }
     }
-    if (!skipPost) {
-      
+    if (compatibleItems.length === 0) {
+      console.log("no compatible items found for post: " + sourcePost.title);
+      continue;
     }
+    
+    //TODO: read opt out list... but how to even populate this? a wiki? message OP and handle reply?
+    if (sourcePost.authorName === undefined || 
+      sourcePost.authorName === context.appSlug ||
+      sourcePost.score < 0.75) {
+        console.log("skipping post due to author or score: " + sourcePost.title + ", author: " + sourcePost.authorName + ", score: " + sourcePost.score);
+        continue;
+    }
+
+    var processedRecord = await redis.hGet(sourcePost.id, "processed");
+    if (processedRecord === "true") {
+      console.log("post already processed: " + sourcePost.title);
+      continue;
+    }
+
+    console.log("time to process! sourcePost.title: " + sourcePost.title);
+
+    // await redis.hSet(sourcePost.id, {"processed": "true"}); //TODO: turn this back on later on in testing
+    // await redis.expire(sourcePost.id, processedRecordLifespanSeconds);
   }
 
   // await reddit.submitPost({
@@ -86,7 +122,7 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
 
   // Handle the event here
   return c.json<TaskResponse>({ status: "ok" }, 200);
-});
+}); 
 
 
 // NOTE: the approach of responding to people's opt-in comments on their reply won't work because
