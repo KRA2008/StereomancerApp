@@ -60,7 +60,6 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
     limit: 1000
   });
 
-  console.log("context appSlug: " + context.appSlug);
   console.log("sourcePosts count: " + (await sourcePosts.all()).length);
   console.log("destinationPosts count: " + (await destinationPosts.all()).length);
 
@@ -78,7 +77,7 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
       continue;
     }
 
-    //TODO: figure out howt to filter out videos which apparently create a gallery thumbnail
+    //TODO: figure out how to filter out videos which apparently create a gallery thumbnail
     var gallery = sourcePost.gallery;
     var compatibleItems = [];
     for (var galleryItem of gallery) {
@@ -91,6 +90,11 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
     }
     if (compatibleItems.length === 0) {
       console.log("no compatible items found for post: " + sourcePost.title);
+      continue;
+    }
+
+    if (sourcePost.secureMedia !== undefined) {
+      console.log("skipping video post: " + sourcePost.title);
       continue;
     }
     
@@ -108,7 +112,7 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
       continue;
     }
 
-    console.log("time to process! sourcePost.title: " + sourcePost.title);
+    console.log("time to process! " + JSON.stringify(sourcePost));
 
     // await redis.hSet(sourcePost.id, {"processed": "true"}); //TODO: turn this back on later on in testing
     // await redis.expire(sourcePost.id, processedRecordLifespanSeconds);
