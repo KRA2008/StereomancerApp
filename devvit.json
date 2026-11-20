@@ -29,6 +29,7 @@
     "dev": "npm run build:watch"
   },
   "permissions": {
+    "media": true,
     "redis": true,
     "reddit": {
       "enable": true,

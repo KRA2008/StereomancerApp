@@ -2,13 +2,9 @@ import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { createServer, getServerPort } from '@devvit/web/server';
 import type { TaskResponse } from "@devvit/web/server";
-import { reddit, context } from '@devvit/web/server';
+import { reddit, context, media } from '@devvit/web/server';
 import { redis } from '@devvit/redis';
 import { Image } from 'imagescript';
-
-
-// Root app for all HTTP endpoints served by the Devvit Web server bundle.
-const app = new Hono();
 
 const crossviewSubName = "stereomancerapp_dev";
 const parallelviewSubName = "h84fs78FSDh83fsH87sf7";
@@ -17,10 +13,8 @@ const anaglyphSubName = "later"
 //const processedRecordLifespanSeconds = 180 * 24 * 60 * 60; //TODO: long remember time in prod
 const processedRecordLifespanSeconds = 60 * 60;
 
-// Mount public API router (template placeholder).
-//app.route('/api', api);
+const app = new Hono();
 
-// Start Node server with Devvit-provided server factory and assigned port.
 serve({
   fetch: app.fetch,
   createServer,
@@ -42,6 +36,8 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
     destinationSubName = crossviewSubName;
   } else if (currentSubreddit.name === anaglyphSubName) {
     //TODO: double origin and single destination
+  } else {
+    throw new Error(`Unhandled subreddit: ${currentSubreddit.name}`);
   }
 
   // var sourcePosts = await reddit.getTopPosts({ //TODO: switch back to this when more mature
@@ -77,7 +73,6 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
       continue;
     }
 
-    //TODO: figure out how to filter out videos which apparently create a gallery thumbnail
     var gallery = sourcePost.gallery;
     var compatibleItems = [];
     for (var galleryItem of gallery) {
@@ -90,6 +85,10 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
     }
     if (compatibleItems.length === 0) {
       console.log("no compatible items found for post: " + sourcePost.title);
+      continue;
+    }
+    if (compatibleItems.length > 1) { //TODO: remove when added
+      console.log("Devvit doesn't allow gallery uploads yet: " + sourcePost.title);
       continue;
     }
 
@@ -113,6 +112,29 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
     }
 
     console.log("time to process! " + JSON.stringify(sourcePost));
+
+    //TODO: add uploading of galleries once it's added to Devvit
+    // var convertedItems = [];
+    // for (var galleryItem of compatibleItems) {
+    //   var image = await Image.decode(await (await fetch(galleryItem.url)).arrayBuffer());
+    //   convertedItems.push(image);
+    // }
+
+    var convertedImage = await Image.decode(await (await fetch(compatibleItems[0]!.url)).arrayBuffer());
+    var pngBuffer = await convertedImage.encodePNG();
+    var asset = await media.upload({
+      url: 'data:image/png;base64,' + Buffer.from(pngBuffer).toString("base64"),
+      type: "image"
+    });
+
+    await reddit.submitPost({
+      subredditName: destinationSubName,
+      title: sourcePost.title + " CONVERTED!!!!!1",
+      kind: "image",
+      imageUrls: [asset.mediaUrl]
+      //text: sourcePost.body,
+      //gallery: convertedItems
+    });
 
     // await redis.hSet(sourcePost.id, {"processed": "true"}); //TODO: turn this back on later on in testing
     // await redis.expire(sourcePost.id, processedRecordLifespanSeconds);
