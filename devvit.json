@@ -32,11 +32,7 @@
     "media": true,
     "redis": true,
     "reddit": {
-      "enable": true,
-      "scope": "moderator",
-      "asUser": [
-        "SUBMIT_POST"
-      ]
+      "enable": true
     }
   }
 }

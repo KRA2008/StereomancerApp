@@ -24,11 +24,14 @@
     "@devvit/start": "0.15.3",
     "@devvit/web": "0.15.3",
     "@hono/node-server": "^2.1.1",
+    "chrono-node": "^2.10.3",
+    "cmpstr": "^3.4.1",
     "hono": "4.13.13",
     "imagescript": "^3.20.5"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@types/natural": "^5.1.5",
     "@types/node": "^24.13.3",
     "devvit": "^0.15.3",
     "eslint": "10.12.0",
