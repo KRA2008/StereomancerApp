@@ -16,7 +16,7 @@
     "tasks": {
       "regular-interval-example-task": {
         "endpoint": "/internal/scheduler/regular-interval-task-example",
-        "cron": "* * * * *"
+        "cron": "0 0 1 * *"
       }
     }
   },
