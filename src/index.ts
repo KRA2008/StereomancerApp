@@ -107,7 +107,7 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
 });
 
 async function checkAndProcess(sourcePosts: Listing<Post> , destinationPosts: Listing<Post>, 
-  destinationSubName: string, sourceSubName: string, isSwap: boolean, isFromCross: boolean): Promise<boolean> {
+  destinationSubName: string, sourceSubName: string, isSwap: boolean, isFromCross: boolean): Promise<void> {
   
   var processedCount = 0;
   for await (var sourcePost of sourcePosts) {
@@ -250,7 +250,7 @@ async function checkAndProcess(sourcePosts: Listing<Post> , destinationPosts: Li
     var bodyText = selfTextStart + quotedText + selfTextEnd + selfTextBot;
 
     try {
-      var post = await reddit.submitPost({
+      var conversionPost = await reddit.submitPost({
         subredditName: destinationSubName,
         title: sourcePost.title + " (converted from r/" + sourceSubName + ")",
         kind: "image",
@@ -259,9 +259,18 @@ async function checkAndProcess(sourcePosts: Listing<Post> , destinationPosts: Li
         // @ts-expect-error body text undocumented support
         text: bodyText,
       });
-      post.addComment({
-        text: selfTextStart + selfTextEnd + selfTextBot
-      });
+      console.log("post submitted: " + sourcePost.title);
+      setTimeout(async () => {
+        await reddit.submitComment({
+          id: conversionPost.id,
+          text: selfTextStart + selfTextEnd + selfTextBot
+        });
+        await reddit.submitComment({
+          id: conversionPost.id,
+          text: "Dear u/" + sourcePost.authorName + ",\r\n\r\nI've converted your post in order to create a bridge between people with different viewing preferences and abilities. I used to be able to leave a comment for you on the original post, but Reddit forced me to migrate to Devvit which doesn't allow that. You can reply in the following ways about this and future conversions:\r\n\r\n1. If you want to opt out of future conversions, reply to this comment with \"opt out\" and I will not convert any more of your posts.\r\n2. If you want to allow conversions but have me stop notifying you like this, reply to this comment with \"silence\".\r\n3. If you have questions or comments about this app, message [KRA2008](https://reddit.com/user/KRA2008).\r\n\r\nSincerely,\r\n\r\nKRA2008 and StereomancerApp"
+        });
+        console.log("comments submitted for post: " + sourcePost.title);
+      }, 5000);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!message.includes("is being created asynchronously and should be updated in the subreddit soon.")) {
@@ -281,8 +290,6 @@ async function checkAndProcess(sourcePosts: Listing<Post> , destinationPosts: Li
       break;
     }
   }
-  
-  return true;
 }
 
 function compareTitleSimilarity(title1: string, title2: string): number {
