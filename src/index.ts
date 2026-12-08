@@ -20,11 +20,13 @@ const anaglyphSubName = "s67gdi76dsgi7SDGfdsjH";
 // const anaglyphSubName = "stereomancerapp_dev";
 
 //const processedRecordLifespanSeconds = 180 * 24 * 60 * 60; //TODO: long remember time in prod
-const processedRecordLifespanSeconds = 2;
+const processedRecordLifespanSeconds = 240;
 const optInOutRecordLifespanSeconds = 240; //remember forever in prod
 const postCreationLimit = 2;
-const postAgeMinimumHours = 24;
-const selfTextBot = `*I'm an app. I exist to create a bridge between people with different viewing preferences and abilities. Message [KRA2008](https://reddit.com/user/KRA2008) if you have questions or comments about this app.*`
+const permissionRequestLimit = 2;
+const postAgeMinimumHours = 0;
+//const postAgeMinimumHours = 24; //revert to this in prod
+const selfTextBot = `*I'm an app. I exist to create a bridge between people with different viewing preferences and abilities. Message [KRA2008](https://chat.reddit.com/user/t2_6cu67) if you have questions or comments about this app.*`
 
 const app = new Hono();
 
@@ -34,30 +36,55 @@ serve({
   port: getServerPort(),
 });
 
-app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
+app.post("/internal/toggleNsfwToWipe", async (c) => {
   console.log("\r\n\r\n");
-  console.log(`Handle event for cron example at ${new Date().toISOString()}!`);
-
-  //TODO: remove this later
-  var doCleanup = false;
-  if(doCleanup) {
-    console.log("cleaning up before run");
-    var postsToClean = reddit.getNewPosts({
-      subredditName: context.subredditName,
-      limit: 1000
-    });
-    for await (var post of postsToClean) {
-      if(post.authorName === context.appSlug) {
-        await post.delete();
-      } else {
-        for await (var comment of post.comments) {
-          if(comment.authorName === context.appSlug) {
-            await comment.delete();
-          }
+  console.log("cleaning up");
+  var postsToClean = reddit.getNewPosts({
+    subredditName: context.subredditName,
+    limit: 1000
+  });
+  var posts = await postsToClean.all();
+  console.log("post count: " + posts.length);
+  for await (var post of postsToClean) {
+    if (post.authorName === context.appSlug &&
+      !post.title.includes("spoiler")) {
+      console.log("found my post, deleting " + post.title)
+      await post.delete();
+    } else {
+      console.log("found your post, keeping " + post.title);
+      var comments = await post.comments.all();
+      console.log("comment count: " + comments.length);
+      for await (var comment of post.comments) {
+        console.log("comment author: " + comment.authorName + ", body: " + comment.body);
+        if(comment.authorName === context.appSlug) {
+          console.log("found my comment, deleting " + comment.body)
+          await comment.delete();
+        } else {
+          console.log("found your comment, keeping " + comment.body);
         }
       }
     }
   }
+
+  await reddit.submitPost({
+    subredditName: context.subredditName,
+    title: "toggle nsfw on this to trigger wipe",
+    text: "whatever",
+  });
+
+  await redis.del("KRA2008");
+  await redis.del("kra2008");
+  await redis.del("stereomancerbot");
+  await redis.del("StereomancerBot");
+
+  console.log("clean up complete");
+  
+  return c.json<TriggerResponse>({}, 200);
+});
+
+app.post("/internal/toggleSpoilerToTest", async (c) => {
+//app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
+  console.log("\r\n\r\n");
 
   var otherSub1 = "";
   var otherSub2 = "";
@@ -102,23 +129,41 @@ app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
     limit: 1000
   });
 
-  await leavePermissionComments(thisSubsTopPosts, otherSub1NewPosts, otherSub1);
-  await leavePermissionComments(thisSubsTopPosts, otherSub2NewPosts, otherSub2);
+  //TODO: remove this when done testing
+  for await (var post of thisSubsTopPosts) {
+    if(post.title.includes("spoiler")) {
+      await post.delete();
+    }
+  }
+  
+  await askForPermission(thisSubsTopPosts, otherSub1NewPosts, otherSub1);
+  await askForPermission(thisSubsTopPosts, otherSub2NewPosts, otherSub2);
 
   await findAndConvertPermittedPosts(otherSub1, otherSub1TopPosts, true, isInAnaglyph);
   if (isInAnaglyph) {
     await findAndConvertPermittedPosts(otherSub2, otherSub2TopPosts, false, isInAnaglyph);
   }
 
+  //TODO: remove this when done testing
+  await reddit.submitPost({
+    subredditName: context.subredditName,
+    title: "toggle spoiler on this to trigger run",
+    text: "whatever",
+  });
+
+  console.log("run complete");
+
   return c.json<TaskResponse>({ status: "ok" }, 200);
 });
 
-async function leavePermissionComments(candidatePosts: Listing<Post>, crossRefPosts1: Listing<Post>, crossRef1: string) {
+async function askForPermission(candidatePosts: Listing<Post>, crossRefPosts: Listing<Post>, crossRefSubName: string) {
+  console.log("making permission requests for: " + context.subredditName + " against " + crossRefSubName);
+  var permissionRequestCount = 0;
   for await (var candidatePost of candidatePosts) {
-
     var permissionAlreadyRequested = false;
     for await (var comment of candidatePost.comments) {
-      if (comment.authorName === context.appSlug) {
+      if (comment.authorName === context.appSlug &&
+        comment.body.includes(crossRefSubName)) {
         //console.log("permission already requested for post: " + candidatePost.title);
         permissionAlreadyRequested = true;
         break;
@@ -129,14 +174,15 @@ async function leavePermissionComments(candidatePosts: Listing<Post>, crossRefPo
       continue;
     }
 
-    if (await isPostAlreadyConverted(candidatePost, crossRefPosts1)) {
-      //console.log("post already converted: " + sourcePost.title);
+    var isPostAlreadyConverted = await doesPostTitleMatchOtherPostTitles(candidatePost, crossRefPosts);
+    if (isPostAlreadyConverted) {
+      //console.log("post already converted by OP: " + candidatePost.title);
       continue;
     }
 
     var gallery = candidatePost.gallery;
     var compatibleItems = [];
-    for (var galleryItem of gallery) {
+    for await (var galleryItem of gallery) {
       if (galleryItem.url.includes(".jpeg") ||
         galleryItem.url.includes(".jpg") ||
         galleryItem.url.includes(".png")) {
@@ -145,23 +191,25 @@ async function leavePermissionComments(candidatePosts: Listing<Post>, crossRefPo
       }
     }
     if (compatibleItems.length === 0) {
-      //console.log("no compatible items found for post: " + sourcePost.title);
+      //console.log("no compatible items found for post: " + candidatePost.title);
       continue;
     }
     if (compatibleItems.length > 1) { //TODO: remove when added
-      //console.log("Devvit doesn't allow gallery uploads yet: " + sourcePost.title);
+      //console.log("Devvit doesn't allow gallery uploads yet: " + candidatePost.title);
       continue;
     }
 
     if (candidatePost.secureMedia !== undefined) {
-      //console.log("skipping video post: " + sourcePost.title);
+      //console.log("skipping video post: " + candidatePost.title);
       continue;
     }
 
-    var optedOutUser = await redis.hGet(candidatePost.authorName, "optOut");
-    if(optedOutUser === "true") {
-      console.log("skipping post due to opt-out: " + candidatePost.title);
-      continue;
+    var userOptOut = await redis.hGet(candidatePost.authorName, "optOut");
+    if (userOptOut !== null) {
+      if (userOptOut === "true") {
+        //console.log("skipping post due to opt-out: " + candidatePost.title);
+        continue;
+      }
     }
 
     if (candidatePost.authorName === undefined ||
@@ -179,24 +227,33 @@ async function leavePermissionComments(candidatePosts: Listing<Post>, crossRefPo
       continue;
     }
 
-    var processedRecord = await redis.hGet(candidatePost.id, "processed");
-    if (processedRecord === "true") {
-      //console.log("post already processed: " + candidatePost.title);
+    var storedThing = await redis.get(candidatePost.id);
+    console.log("storedThing: " + storedThing);
+    var wasProcessed = await redis.hGet(candidatePost.id, "processed");
+    if (wasProcessed === "true") {
+      console.log("post already processed: " + candidatePost.title);
       continue;
     }
 
-    //console.log("requesting permission: " + candidatePost.title);
+    console.log("requesting permission: " + candidatePost.title);
 
-    const permissionPrompt = "I would like to convert your post to share it with the people over on r/" + crossRef1 + ". Would you like to allow this? You can reply with the following options: \r\n\r\n" +
+    const permissionPrompt = "I would like to convert your post to share it with the people over on r/" + crossRefSubName + ". Would you like to allow this? You can reply with the following options: \r\n\r\n" +
       "1. \"yes\" to allow conversion of this post only\r\n\r\n" +
-      "2. \"yes all\" to allow conversion of this and all your future posts\r\n\r\n" +
-      "3. \"opt out\" to opt out of all conversions and permission requests";
+      "2. \"yes all\" to allow conversion of this and all your future posts and end these permission requests\r\n\r\n" +
+      "3. \"opt out\" to opt out of all conversions and permission requests\r\n\r\n" +
+      "4. If you don't reply at all nothing will happen, and any other reply may or may not be seen by the developer so please message [KRA2008](https://chat.reddit.com/user/t2_6cu67) instead\r\n\r\n\r\n" +
+      "Anyone else can also reply here with \"yes all\" or \"opt out\" to opt in or out of conversions on their own posts as well.";
 
     await candidatePost.addComment({ text: permissionPrompt + "\r\n\r\n" + selfTextBot });
+
+    permissionRequestCount++;
+    if (permissionRequestCount >= permissionRequestLimit) {
+      return;
+    }
   }
 }
 
-async function isPostAlreadyConverted(targetPost: Post, crossRefPosts: Listing<Post>): Promise<boolean> {
+async function doesPostTitleMatchOtherPostTitles(targetPost: Post, crossRefPosts: Listing<Post>): Promise<boolean> {
   for await (var crossRefPost of crossRefPosts) {
       if (targetPost.authorName === crossRefPost.authorName) {
         var titleSimilarity = compareTitleSimilarity(targetPost.title, crossRefPost.title);
@@ -205,17 +262,17 @@ async function isPostAlreadyConverted(targetPost: Post, crossRefPosts: Listing<P
           var date2 = chrono.strict.parseDate(crossRefPost.title);
           if (date1 !== null && date2 !== null) {
             if (date1 === date2) {
-              //console.log("post already converted based on dates in title: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
+              //console.log("post matches on title date: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
               return true;
             } else {
-              //console.log("post not yet converted based on dates in title: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
+              //console.log("post does not match on title date: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
             }
           } else {
-            //console.log("post already converted: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
+            //console.log("post matches on title: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
             return true;
           }
         } else {
-          //console.log("post not converted yet: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
+          //console.log("post does not match on title: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
         }
       }
     }
@@ -227,58 +284,78 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
   var processedCount = 0;
   var posts = await sourcePosts.all();
   var postsCount = posts.length;
+  
   console.log("posts count: " + postsCount);
   for await (var sourcePost of sourcePosts) {
-    console.log("checking post for permissions given: " + sourcePost.title);
-    var singlePostPermissionGiven = false;
+    //console.log("checking post for permissions given: " + sourcePost.title);
+    var hasPermission = false;
     for await (var comment of sourcePost.comments) {
-      console.log("seeking permission requests for post: " + sourcePost.title);
-      if (comment.authorName === context.appSlug) {
+      //console.log("seeking permission requests for post: " + sourcePost.title);
+      if (comment.authorName === context.appSlug &&
+        comment.body.includes(context.subredditName)) {
         for await (var reply of comment.replies) {
-          console.log("seeking permission replies for post: " + sourcePost.title);
+          //console.log("seeking permission replies for post: " + sourcePost.title);
           if (reply.authorName === sourcePost.authorName) {
+            //console.log("found a reply from OP: " + reply.body);
             if (reply.body.toLowerCase().includes("yes")) {
-              singlePostPermissionGiven = true;
-              console.log("processing post with permission: " + sourcePost.title);
+              hasPermission = true;
+              console.log("processing post with individual permission: " + sourcePost.title);
+            } else {
+              console.log("permission request yielded a non-conforming reply from OP: " + reply.body);
             }
           }
+
+          //TODO: turn this back on, got rate limited i guess
+          //anybody who wants to opt in or out here can do so
+          // if (reply.body.toLowerCase().includes("yes all")) {
+          //   redis.hSet(reply.authorName, {"optIn": "true"});
+          //   redis.hSet(reply.authorName, {"optOut": "false"});
+          //   redis.expire(reply.authorName, optInOutRecordLifespanSeconds);
+          //   console.log("opt-in for all future posts: " + reply.authorName);
+          // } else if (reply.body.toLowerCase().includes("opt out")) {
+          //   redis.hSet(reply.authorName, {"optOut": "true"});
+          //   redis.hSet(reply.authorName, {"optIn": "false"});
+          //   redis.expire(reply.authorName, optInOutRecordLifespanSeconds);
+          //   console.log("opt-out for all future posts: " + reply.authorName);
+          // }
         }
+      } else {
+        //console.log("skipping comment because not from app: " + comment.body);
       }
     }
-    console.log("checking for opt-in status for user: " + sourcePost.authorName);
+    //console.log("checking for opt-in status for user: " + sourcePost.authorName);
 
-    var optedInUser = await redis.hGet(sourcePost.authorName, "optIn");
+    //TODO: fix this (always opted in? or corrupted data)
+    // var isUserOptedIn = await redis.hGet(sourcePost.authorName, "optIn");
+    // if (isUserOptedIn === "true") {
+    //   console.log("user opted in: " + isUserOptedIn);
+    //   hasPermission = hasPermission || isUserOptedIn === "true";
+    // }
 
-    if(!singlePostPermissionGiven && optedInUser === "true") {
-      console.log("skipping post because permission not given: " + sourcePost.title);
+    if(!hasPermission) {
       continue;
     }
       
     var gallery = sourcePost.gallery;
     var compatibleItems = [];
-    for (var galleryItem of gallery) {
+    for await (var galleryItem of gallery) {
       if (galleryItem.url.includes(".jpeg") || 
       galleryItem.url.includes(".jpg") ||
       galleryItem.url.includes(".png")) {
         compatibleItems.push(galleryItem);
-        console.log("compatible item found: " + galleryItem.url);
+        //console.log("compatible item found: " + galleryItem.url);
       }
     }
 
-    console.log("here 1");
-
     var assets = [];
-    for (var galleryItem of compatibleItems) {
-    console.log("here 2");
+    for await (var galleryItem of compatibleItems) {
       var originalImage = await Image.decode(await (await fetch(galleryItem.url)).arrayBuffer());
 
       if (!isInAnaglyph) {
-        console.log("here 3");
         var canvas = new Image(originalImage.width, originalImage.height);
         canvas.composite(originalImage, { x: -originalImage.width / 2, y: 0 });
         canvas.composite(originalImage, { x: originalImage.width / 2, y: 0 });
       } else {
-        console.log("here 4");
         var canvas = new Image(originalImage.width / 2, originalImage.height);
         var redChannel = originalImage.clone().colorMatrix([
               0.4561,   0.500484,    0.176381, 0, 0,
@@ -300,14 +377,13 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
           canvas.composite(cyanChannel, { x: -originalImage.width / 2, y: 0, mode: "add"  });
         }
       }
-      console.log("here 5");
 
       var pngBuffer = await canvas.encodePNG();
       var asset = await media.upload({
         url: 'data:image/png;base64,' + Buffer.from(pngBuffer).toString("base64"),
         type: "image"
       });
-      console.log("asset uploaded for gallery item: " + galleryItem.url);
+      //console.log("asset uploaded for gallery item: " + galleryItem.url);
       assets.push(asset.mediaUrl);
     }
 
@@ -339,21 +415,20 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
     }
     var bodyText = selfTextStart + quotedText + selfTextEnd + selfTextBot;
 
+
+    var conversionPost = undefined;
     try {
-      var conversionPost = await reddit.submitPost({
+      conversionPost = await reddit.submitPost({
+        runAs:"USER",
         subredditName: context.subredditName,
         title: sourcePost.title + " (converted from r/" + sourceSubName + ")",
         kind: "image",
-        // @ts-expect-error multiple images supports array but only of one image right now, multiple later supposdely
+        // @ts-expect-error multiple images supports array but only of one image right now, multiple later supposedly
         imageUrls: assets,
         // @ts-expect-error body text undocumented support
         text: bodyText,
       });
       console.log("post submitted: " + sourcePost.title);
-      await reddit.submitComment({
-        id: conversionPost.id,
-        text: selfTextStart + selfTextEnd + selfTextBot
-      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!message.includes("is being created asynchronously and should be updated in the subreddit soon.")) {
@@ -362,9 +437,17 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
         console.log("post submitted: " + sourcePost.title);
       }
     }
+    if(conversionPost !== undefined) {
+      //TODO: this shit never appears - but is it important?
+      await reddit.submitComment({
+        id: conversionPost.id,
+        text: selfTextStart + selfTextEnd + selfTextBot
+      });
+    }
 
-    await redis.hSet(sourcePost.id, {"processed": "true"});
-    await redis.expire(sourcePost.id, processedRecordLifespanSeconds);
+    //TODO: this got rate limited, try again later
+    // await redis.hSet(sourcePost.id, {"processed": "true", "processedDate": new Date().toISOString()});
+    // await redis.expire(sourcePost.id, processedRecordLifespanSeconds);
 
     console.log("post processed and marked as processed: " + sourcePost.title);
     processedCount++;
@@ -385,39 +468,21 @@ function compareTitleSimilarity(title1: string, title2: string): number {
 }
 
 app.post('/internal/triggers/on-comment-create', async (c) => {
-  const input = await c.req.json<OnCommentCreateRequest>();
+  // const input = await c.req.json<OnCommentCreateRequest>();
 
-  const comment = input.comment;
-  //console.log("comment: " + comment?.body);
+  // const comment = input.comment;
+  // //console.log("comment: " + comment?.body);
 
-  var parentId = comment?.parentId;
+  return c.json<TriggerResponse>({}, 200);
+});
 
-  if (parentId !== undefined && parentId.startsWith("t1_")) {
-    var parentComment = await reddit.getCommentById(parentId as `t1_${string}`);
 
-    if (parentComment !== null &&
-      parentComment.authorName === context.appSlug) {
-      if(comment!.body.toLowerCase().includes("yes all")) {
-        redis.hSet(input.author?.name!, {"optIn": "true"});
-        redis.hSet(input.author?.name!, {"optOut": "false"});
-        redis.expire(input.author?.name!, optInOutRecordLifespanSeconds);
-        console.log("opt-in for all future posts: " + input.author?.name);
-      } else if(comment!.body.toLowerCase().includes("opt out")) {
-        redis.hSet(input.author?.name!, {"optOut": "true"});
-        redis.hSet(input.author?.name!, {"optIn": "false"});
-        redis.expire(input.author?.name!, optInOutRecordLifespanSeconds);
-        console.log("opt-out for all future posts: " + input.author?.name);
-      } else {
-        console.log("comment is a reply to a permission request, but not a recognized command, ignoring");
-      }
-    }
-  } else {
-    console.log("comment is a reply to a post, ignoring");
-    return c.json<TriggerResponse>({}, 200);
-  }
+app.post("/internal/onAppInstall", async (c) => {
+  console.log("app installed!")
+  return c.json<TriggerResponse>({}, 200);
+});
 
-  var dumbString = `t1_${comment?.parentId}`;
-  console.log("comment parent id dumb string: " + dumbString);
-
+app.post("/internal/onAppUpgrade", async (c) => {
+  console.log("app upgraded!")
   return c.json<TriggerResponse>({}, 200);
 });

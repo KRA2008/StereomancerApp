@@ -9,14 +9,16 @@
     "subreddit": "stereomancerapp_dev"
   },
   "triggers": {
-    "onAppInstall": "/internal/triggers/on-app-install",
-    "onCommentCreate": "/internal/triggers/on-comment-create"
+    "onPostSpoilerUpdate":"/internal/toggleSpoilerToTest",
+    "onPostNsfwUpdate":"/internal/toggleNsfwToWipe",
+    "onAppInstall":"/internal/onAppInstall",
+    "onAppUpgrade":"/internal/onAppUpgrade"
   },
   "scheduler": {
     "tasks": {
       "regular-interval-example-task": {
         "endpoint": "/internal/scheduler/regular-interval-task-example",
-        "cron": "0 0 1 * *"
+        "cron": "0 0 29 2 1"
       }
     }
   },
@@ -32,7 +34,8 @@
     "media": true,
     "redis": true,
     "reddit": {
-      "enable": true
+      "enable": true,
+      "asUser": ["SUBMIT_POST"]
     }
   }
 }
