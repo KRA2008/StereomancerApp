@@ -12,7 +12,8 @@
     "onPostSpoilerUpdate":"/internal/toggleSpoilerToTest",
     "onPostNsfwUpdate":"/internal/toggleNsfwToWipe",
     "onAppInstall":"/internal/onAppInstall",
-    "onAppUpgrade":"/internal/onAppUpgrade"
+    "onAppUpgrade":"/internal/onAppUpgrade",
+    "onCommentCreate":"/internal/on-comment-create"
   },
   "scheduler": {
     "tasks": {
