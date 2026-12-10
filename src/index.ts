@@ -1,8 +1,6 @@
-import { Hono } from 'hono';
+import { Context, Hono } from 'hono';
 import { serve } from '@hono/node-server';
-import { createServer, getServerPort, reddit, context, media, RichTextBuilder, 
-  TaskResponse, Listing, Post, 
-  GalleryMedia} from '@devvit/web/server';
+import { createServer, getServerPort, reddit, context, media, Listing, Post, GalleryMedia} from '@devvit/web/server';
 import { redis } from '@devvit/redis';
 import { Image } from 'imagescript';
 import { CmpStr } from 'cmpstr';
@@ -78,7 +76,7 @@ app.post("/internal/toggleNsfwToWipe", async (c) => {
 
   console.log("clean up complete");
   
-  return c.json<TriggerResponse>({}, 200);
+  return ok(c);
 });
 
 app.post("/internal/toggleSpoilerToTest", async (c) => {
@@ -131,7 +129,7 @@ app.post("/internal/toggleSpoilerToTest", async (c) => {
 
   console.log("run complete");
 
-  return c.json<TaskResponse>({ status: "ok" }, 200);
+  return ok(c);
 });
 
 async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: string) {
@@ -187,32 +185,6 @@ async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: 
       return;
     }
   }
-}
-
-async function doesPostHaveDuplicatesByTitle(targetPost: Post, crossRefPosts: Listing<Post>): Promise<boolean> {
-  //console.log("checking for duplicates of: " + targetPost.title);
-  for await (var crossRefPost of crossRefPosts) {
-    //console.log("checking against: " + crossRefPost.title);
-    var titleSimilarity = compareTitleSimilarity(targetPost.title, crossRefPost.title);
-    if(titleSimilarity > 0.7) {
-      var date1 = chrono.strict.parseDate(targetPost.title);
-      var date2 = chrono.strict.parseDate(crossRefPost.title);
-      if (date1 !== null && date2 !== null) {
-        if (date1 === date2) {
-          //console.log("post matches on title date: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
-          return true;
-        } else {
-          //console.log("post does not match on title date: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
-        }
-      } else {
-        //console.log("post matches on title: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
-        return true;
-      }
-    } else {
-      //console.log("post does not match on title: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
-    }
-  }
-  return false;
 }
 
 async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: Listing<Post>, isCrossSource: boolean, isInAnaglyph: boolean):Promise<void> {
@@ -279,42 +251,8 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
 
     var assets: string[] = [];
     for await (var galleryItem of compatibleItems) {
-      var originalImage = await Image.decode(await (await fetch(galleryItem.url)).arrayBuffer());
-
-      if (!isInAnaglyph) {
-        var canvas = new Image(originalImage.width, originalImage.height);
-        canvas.composite(originalImage, { x: -originalImage.width / 2, y: 0 });
-        canvas.composite(originalImage, { x: originalImage.width / 2, y: 0 });
-      } else {
-        var canvas = new Image(originalImage.width / 2, originalImage.height);
-        var redChannel = originalImage.clone().colorMatrix([
-              0.4561,   0.500484,    0.176381, 0, 0,
-          -0.0400822, -0.0378246,  -0.0157589, 0, 0,
-          -0.0152161, -0.0205971, -0.00546856, 0, 0,
-                    0,          0,           0, 1, 0
-        ]);
-        var cyanChannel = originalImage.clone().colorMatrix([
-          -0.0434706, -0.0879388, -0.00155529, 0, 0,
-            0.378476,    0.73364,  -0.0184503, 0, 0,
-          -0.0721527,  -0.112961,      1.2264, 0, 0,
-                    0,          0,           0, 1, 0
-        ]);
-        if (isCrossSource) {
-          canvas.composite(cyanChannel, { x: 0, y: 0, mode: "add" });
-          canvas.composite(redChannel, { x: -originalImage.width / 2, y: 0, mode: "add" });
-        } else {
-          canvas.composite(redChannel, { x: 0, y: 0, mode: "add" });
-          canvas.composite(cyanChannel, { x: -originalImage.width / 2, y: 0, mode: "add"  });
-        }
-      }
-
-      var pngBuffer = await canvas.encodePNG();
-      var asset = await media.upload({
-        url: 'data:image/png;base64,' + Buffer.from(pngBuffer).toString("base64"),
-        type: "image"
-      });
+      assets.push(await downloadConvertAndUploadImage(galleryItem.url, isCrossSource, isInAnaglyph));
       //console.log("asset uploaded for gallery item: " + galleryItem.url);
-      assets.push(asset.mediaUrl);
     }
 
     console.log("asset(s) uploaded");
@@ -379,6 +317,71 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
       break;
     }
   }
+}
+
+async function doesPostHaveDuplicatesByTitle(targetPost: Post, crossRefPosts: Listing<Post>): Promise<boolean> {
+  //console.log("checking for duplicates of: " + targetPost.title);
+  for await (var crossRefPost of crossRefPosts) {
+    //console.log("checking against: " + crossRefPost.title);
+    var titleSimilarity = compareTitleSimilarity(targetPost.title, crossRefPost.title);
+    if(titleSimilarity > 0.7) {
+      var date1 = chrono.strict.parseDate(targetPost.title);
+      var date2 = chrono.strict.parseDate(crossRefPost.title);
+      if (date1 !== null && date2 !== null) {
+        if (date1 === date2) {
+          //console.log("post matches on title date: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
+          return true;
+        } else {
+          //console.log("post does not match on title date: " + targetPost.title + ", " + crossRefPost.title + ", " + date1 + ", " + date2);
+        }
+      } else {
+        //console.log("post matches on title: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
+        return true;
+      }
+    } else {
+      //console.log("post does not match on title: " + targetPost.title + ", " + crossRefPost.title + ", similarity: " + titleSimilarity);
+    }
+  }
+  return false;
+}
+
+async function downloadConvertAndUploadImage(url: string, isCrossSource: boolean, isToAnaglyph: boolean): Promise<string> {
+  var originalImage = await Image.decode(await (await fetch(url)).arrayBuffer());
+
+  if (!isToAnaglyph) {
+    var canvas = new Image(originalImage.width, originalImage.height);
+    canvas.composite(originalImage, { x: -originalImage.width / 2, y: 0 });
+    canvas.composite(originalImage, { x: originalImage.width / 2, y: 0 });
+  } else {
+    var canvas = new Image(originalImage.width / 2, originalImage.height);
+    var redChannel = originalImage.clone().colorMatrix([
+          0.4561,   0.500484,    0.176381, 0, 0,
+      -0.0400822, -0.0378246,  -0.0157589, 0, 0,
+      -0.0152161, -0.0205971, -0.00546856, 0, 0,
+                0,          0,           0, 1, 0
+    ]);
+    var cyanChannel = originalImage.clone().colorMatrix([
+      -0.0434706, -0.0879388, -0.00155529, 0, 0,
+        0.378476,    0.73364,  -0.0184503, 0, 0,
+      -0.0721527,  -0.112961,      1.2264, 0, 0,
+                0,          0,           0, 1, 0
+    ]);
+    if (isCrossSource) {
+      canvas.composite(cyanChannel, { x: 0, y: 0, mode: "add" });
+      canvas.composite(redChannel, { x: -originalImage.width / 2, y: 0, mode: "add" });
+    } else {
+      canvas.composite(redChannel, { x: 0, y: 0, mode: "add" });
+      canvas.composite(cyanChannel, { x: -originalImage.width / 2, y: 0, mode: "add"  });
+    }
+  }
+
+  var pngBuffer = await canvas.encodePNG();
+  var asset = await media.upload({
+    url: 'data:image/png;base64,' + Buffer.from(pngBuffer).toString("base64"),
+    type: "image"
+  });
+
+  return asset.mediaUrl;
 }
 
 async function withRateLimitRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
@@ -488,32 +491,50 @@ async function getCompatibleGalleryItems(gallery: GalleryMedia[]): Promise<Galle
 
 app.post('/internal/on-comment-create', async (c) => {
   const input = await c.req.json<OnCommentCreateRequest>();
-  const comment = input.comment;
+  const commentV2 = input.comment;
 
-  // console.log("comment by: " + input.author?.name + " body: " + comment?.body);
+  console.log("comment received");
 
-  // if (input.author?.name === "KRA2008" ||
-  //   input.author?.name === "kra2008") {
-  //   console.log("making dat post");
-  //   await reddit.submitPost({
-  //     runAs:"USER",
-  //     subredditName: context.subredditName,
-  //     title: "this post was made by the bot as the user",
-  //     text: "whateverrrr",
-  //   });
-  // }
-  
-  // //console.log("comment: " + comment?.body);
+  if (commentV2?.body.toLowerCase().includes("!swap")) {
+    console.log("swap command received");
+    var post = await reddit.getPostById(input!.post?.id! as `t3_${string}`);
+    var comment = await reddit.getCommentById(commentV2.id as `t1_${string}`);
 
-  return c.json<TriggerResponse>({}, 200);
+    var compatibleItems = await getCompatibleGalleryItems(post.gallery);
+    if (compatibleItems.length === 0) {
+      console.log("no compatible items found for post: " + post.title);
+      await comment.reply({text:"This doesn't look like something I can convert. Sorry.\r\n\r\n" + selfTextBot});
+      return ok(c);
+    }
+    if (compatibleItems.length > 1) { //TODO: remove when added
+      console.log("Devvit doesn't allow gallery uploads yet: " + post.title);
+      await comment.reply({text:"Devvit doesn't let me convert galleries yet. Sorry.\r\n\r\n" + selfTextBot}); //TODO: fix this when Devvit allows it
+      return ok(c);
+    }
+    if (post.secureMedia !== undefined) {
+      console.log("can't do videos")
+      await comment.reply({text:"This doesn't look like something I can convert. Sorry.\r\n\r\n" + selfTextBot});
+      return ok(c);
+    }
+
+    console.log("about to try the conversion");
+    var swappedImage = await downloadConvertAndUploadImage(compatibleItems.at(0)?.url!,context.subredditName===crossviewSubName,false);
+    await comment.reply({text:"Here's your swap: " + swappedImage + "\r\n\r\n" + selfTextBot});
+  }
+
+  return ok(c);
 });
+
+function ok(c:Context) {
+  return c.json<TriggerResponse>({}, 200);
+}
 
 app.post("/internal/onAppInstall", async (c) => {
   console.log("app installed!")
-  return c.json<TriggerResponse>({}, 200);
+  return ok(c);
 });
 
 app.post("/internal/onAppUpgrade", async (c) => {
   console.log("app upgraded!")
-  return c.json<TriggerResponse>({}, 200);
+  return ok(c);
 });
