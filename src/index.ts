@@ -596,7 +596,7 @@ async function findAndConvertPostsByUserAsUser(otherSubName:string, posts:Listin
   console.log("converting posts by user as user");
   for await (var postToConvert of posts) {
     if (!await isPostValidForConversion(postToConvert)) {
-      console.log("post not suitable for conversion: " + postToConvert.title);
+      //console.log("post not suitable for conversion: " + postToConvert.title);
       continue;
     }
     console.log("found suitable post: " + postToConvert.title);
@@ -604,30 +604,30 @@ async function findAndConvertPostsByUserAsUser(otherSubName:string, posts:Listin
     var assets: string[] = [];
     for await (var galleryItem of compatibleItems) {
       assets.push(await downloadConvertAndUploadImage(galleryItem.url, otherSubName === crossviewSubName, context.subredditName === anaglyphSubName));
-      console.log("asset uploaded for gallery item: " + galleryItem.url);
+      //console.log("asset uploaded for gallery item: " + galleryItem.url);
     }
     try {
       await withRateLimitRetry(async () => 
-        await reddit.submitCustomPost({
-          runAs:"USER",
-          subredditName: context.subredditName,
-          title: postToConvert.title,
-          entry:"default",
-          userGeneratedContent: {
-            // @ts-expect-error not clear why needed - body text undocumented support?
-            text: postToConvert.body,
-            imageUrls: assets,
-          }
-        })
-        // await reddit.submitPost({
+        // await reddit.submitCustomPost({
         //   runAs:"USER",
         //   subredditName: context.subredditName,
         //   title: postToConvert.title,
-        //   kind: "image",
-        //   imageUrls: assets,
-        //   // @ts-expect-error not clear why needed - body text undocumented support?
-        //   text: postToConvert.body
+        //   entry:"default",
+        //   userGeneratedContent: {
+        //     // @ts-expect-error not clear why needed - body text undocumented support?
+        //     text: postToConvert.body,
+        //     imageUrls: assets,
+        //   }
         // })
+        await reddit.submitPost({
+          runAs:"USER",
+          subredditName: context.subredditName,
+          title: postToConvert.title,
+          kind: "image",
+          imageUrls: assets,
+          // @ts-expect-error not clear why needed - body text undocumented support?
+          text: postToConvert.body
+        })
       );
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);

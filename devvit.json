@@ -5,16 +5,6 @@
     "dir": "dist/server",
     "entry": "index.cjs"
   },
-  "post": {
-    "dir": "/api/whatever",
-    "entrypoints": {
-      "default": {
-        "entry": "default.html",
-        "height": "tall",
-        "inline": true
-      }
-    }
-  },
   "dev": {
     "subreddit": "stereomancerapp_dev"
   },
