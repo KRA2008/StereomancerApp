@@ -5,12 +5,22 @@
     "dir": "dist/server",
     "entry": "index.cjs"
   },
+  "post": {
+    "dir": "/api/whatever",
+    "entrypoints": {
+      "default": {
+        "entry": "default.html",
+        "height": "tall",
+        "inline": true
+      }
+    }
+  },
   "dev": {
     "subreddit": "stereomancerapp_dev"
   },
   "triggers": {
     "onPostSpoilerUpdate":"/internal/toggleSpoilerToTest",
-    "onPostNsfwUpdate":"/internal/toggleNsfwToWipe",
+    "onPostFlairUpdate":"/internal/toggleFlairToWipe",
     "onAppInstall":"/internal/onAppInstall",
     "onAppUpgrade":"/internal/onAppUpgrade",
     "onCommentCreate":"/internal/on-comment-create"

@@ -18,14 +18,19 @@ const anaglyphSubName = "s67gdi76dsgi7SDGfdsjH";
 // const parallelviewSubName = "h84fs78FSDh83fsH87sf7";
 // const anaglyphSubName = "stereomancerapp_dev";
 
+//const postAgeMinimumHours = 24; //revert to this in prod
+const postAgeMinimumHours = 0;
 //const processedRecordLifespanSeconds = 180 * 24 * 60 * 60; //TODO: long remember time in prod
 const processedRecordLifespanSeconds = 240;
 const optInOutRecordLifespanSeconds = 240; //remember forever in prod
+
+const replyPostKey = "thisSubReplyPost";
 const postCreationLimit = 2;
 const permissionRequestLimit = 2;
-const postAgeMinimumHours = 0;
-//const postAgeMinimumHours = 24; //revert to this in prod
-const selfTextBot = `*I'm an app. I exist to create a bridge between people with different viewing preferences and abilities. Message [KRA2008](https://chat.reddit.com/user/t2_6cu67) if you have questions or comments about this app.*`
+const titleSimilarityThreshold = 0.7;
+const selfTextBot = `*This is an app. It exists to create a bridge between people with different viewing preferences and abilities. Message [KRA2008](https://chat.reddit.com/user/t2_6cu67) if you have questions or comments about this app.*`
+const replyPostTitle = "Comment \"yes\" in this post to allow StereomancerApp to create a conversion post in this subreddit for your account"
+const replyPostBody = "The Reddit developer platform (Devvit) allows this app to create a post in this subreddit using your account on your behalf if you give it permission to do so. The post this app will create in this subreddit will be a conversion of the post of yours from another subreddit. This means YOU will receive all the upvotes and comments for the conversion post instead of this app. However, Devvit requires that you take a deliberate action in the subreddit in order to give an app the power to make the post for you in that subreddit. If you ended up at this post because of a comment where this app asked for your permission to convert your post, just comment \"yes\" on this post to allow conversion of your original post and the creation of a post in this subreddit with your account.\r\n\r\n" + selfTextBot
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -37,7 +42,7 @@ serve({
   port: getServerPort(),
 });
 
-app.post("/internal/toggleNsfwToWipe", async (c) => {
+app.post("/internal/toggleFlairToWipe", async (c) => {
   console.log("\r\n\r\n");
   console.log("cleaning up");
   var postsToClean = reddit.getNewPosts({
@@ -48,16 +53,16 @@ app.post("/internal/toggleNsfwToWipe", async (c) => {
   console.log("post count: " + posts.length);
   for await (var post of postsToClean) {
     if (post.authorName === context.appSlug &&
-      !post.title.includes("spoiler")) {
+        !post.title.includes("spoiler")) {
       //console.log("found my post, deleting " + post.title)
       await post.delete();
     } else {
       //console.log("found your post, keeping " + post.title);
-      var comments = await post.comments.all();
+      //var comments = await (post.comments).all();
       //console.log("comment count: " + comments.length);
       for await (var comment of post.comments) {
         //console.log("comment author: " + comment.authorName + ", body: " + comment.body);
-        if(comment.authorName === context.appSlug) {
+        if (comment.authorName === context.appSlug) {
           //console.log("found my comment, deleting " + comment.body)
           await comment.delete();
         } else {
@@ -83,23 +88,8 @@ app.post("/internal/toggleSpoilerToTest", async (c) => {
 //app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
   console.log("\r\n\r\n");
 
-  var otherSub1 = "";
-  var otherSub2 = "";
-  var isInAnaglyph = false;
-  var currentSubreddit = await reddit.getCurrentSubreddit();
-  if (currentSubreddit.name === crossviewSubName) {
-    otherSub1 = parallelviewSubName
-    otherSub2 = anaglyphSubName;
-  } else if (currentSubreddit.name === parallelviewSubName) {
-    otherSub1 = crossviewSubName;
-    otherSub2 = anaglyphSubName;
-  } else if (currentSubreddit.name === anaglyphSubName) {
-    otherSub1 = crossviewSubName;
-    otherSub2 = parallelviewSubName;
-    isInAnaglyph = true;
-  } else {
-    throw new Error(`Unhandled subreddit: ${currentSubreddit.name}`);
-  }
+  var [otherSub1,otherSub2] = await getTheOtherSubs();
+  var isInAnaglyph = context.subredditName === anaglyphSubName;
 
   var thisSubsTopPosts = reddit.getNewPosts({ //TODO: switch to top later
     subredditName: context.subredditName,
@@ -115,6 +105,8 @@ app.post("/internal/toggleSpoilerToTest", async (c) => {
     subredditName: otherSub2,
     limit: 1000
   });
+
+  await findOrCreateReplyPostInThisSub();
   
   await askForPermission(thisSubsTopPosts, otherSub1);
   await askForPermission(thisSubsTopPosts, otherSub2);
@@ -132,7 +124,54 @@ app.post("/internal/toggleSpoilerToTest", async (c) => {
   return ok(c);
 });
 
+async function findOrCreateReplyPostInThisSub(): Promise<void> {
+  var thisSubReplyId = await redis.hGet(replyPostKey,"id");
+  console.log("stored reply id in " + context.subredditName + ": " + thisSubReplyId);
+  if(thisSubReplyId !== undefined) {
+    var replyPost = await reddit.getPostById(thisSubReplyId as `t3_{string}`);
+    if (replyPost !== undefined &&
+      replyPost.authorName === context.appSlug) { //aka author is not "[deleted]"
+      //console.log("post found in " + context.subredditName + " while seeking reply post: " + JSON.stringify(replyPost));
+      return;
+    } else {
+      console.log("post in redis but not on Reddit, cleaning up");
+      await redis.del(replyPostKey);
+    }
+  }
+  console.log("no reply post here (" + context.subredditName + "). creating one.");
+  var postId = await reddit.submitPost({
+    subredditName: context.subredditName,
+    title: replyPostTitle,
+    text: replyPostBody
+  });
+  await redis.hSet(replyPostKey,{id:postId.id});
+}
+
+async function findReplyPostInOtherSub(otherSub: string): Promise<string> {
+  var otherSubReplyPosts = reddit.searchPosts({
+    subredditName:otherSub,
+    query:"author:" + context.appSlug + " self:yes title:\"" + replyPostTitle + "\""
+  });
+  var replyPostPermalink = "";
+  for await (var appPost of otherSubReplyPosts) {
+    console.log("post found while seeking reply post in " + otherSub + ": " + appPost.title);
+    if (compareTitleSimilarity(appPost.title, replyPostTitle) > titleSimilarityThreshold) {
+      replyPostPermalink = appPost.permalink;
+      console.log("found a reply post in " + otherSub + ", using it.");
+      break;
+    }
+  }
+  if (replyPostPermalink === "") {
+    console.log("couldn't find the reply post in " + otherSub + ". wait for it to be created on the next run or fix it.");
+    return "";
+  }
+
+  return replyPostPermalink;
+}
+
 async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: string) {
+  var replyPostPermalink = await findReplyPostInOtherSub(crossRefSubName);
+  
   console.log("making permission requests for: " + context.subredditName + " against " + crossRefSubName);
   var permissionRequestCount = 0;
   for await (var candidatePost of candidatePosts) {
@@ -146,7 +185,7 @@ async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: 
     for await (var comment of candidatePost.comments) {
       actuallyFoundAComment = true;
       if (comment.authorName === context.appSlug &&
-        comment.body.includes(crossRefSubName)) {
+          comment.body.includes(crossRefSubName)) {
         //console.log("permission already requested for post: " + candidatePost.title);
         permissionAlreadyRequested = true;
         break;
@@ -171,12 +210,13 @@ async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: 
 
     console.log("requesting permission: " + candidatePost.title);
 
-    const permissionPrompt = "I would like to convert your post to share it with the people over on r/" + crossRefSubName + ". Would you like to allow this? You can reply with the following options: \r\n\r\n" +
-      "1. \"yes\" to allow conversion of this post only\r\n\r\n" +
-      "2. \"yes all\" to allow conversion of this and all your future posts and end these permission requests\r\n\r\n" +
-      "3. \"opt out\" to opt out of all conversions and permission requests\r\n\r\n" +
-      "4. If you don't reply at all nothing will happen, and any other reply may or may not be seen by the developer so please message [KRA2008](https://chat.reddit.com/user/t2_6cu67) instead\r\n\r\n\r\n" +
-      "Anyone else can also reply here with \"yes all\" or \"opt out\" to opt in or out of conversions on their own posts as well.";
+    const permissionPrompt = "This app can convert your post to share it with the people over on r/" + crossRefSubName + ". Would you like to allow this? Here are some options: \r\n\r\n" +
+      (replyPostPermalink !== "" ? "1. Go to [this post](" + replyPostPermalink + ") and comment \"yes\" for the conversion to be made and posted with your account (so you get the upvotes and comments). Sorry, but at the moment the Reddit developer platform (Devvit) requires one comment in the destination subreddit for every individual conversion in order for it to be made with your account.\r\n\r\n" : "") + 
+      "1. Reply \"yes\" to this comment to allow conversion of this post only, posted with this app's account.\r\n\r\n" +
+      "1. Reply \"yes all\" to this comment to allow conversion of this and all your future posts, posted with this app's account, and end these permission requests.\r\n\r\n" +
+      "1. Reply \"opt out\" to opt out of all conversions and permission requests.\r\n\r\n" +
+      "1. If you don't reply at all nothing will happen, and any other reply may or may not be seen by this app's developer, so please message [KRA2008](https://chat.reddit.com/user/t2_6cu67) instead.\r\n\r\n" +
+      "\r\nAnyone else can also reply here with \"yes all\" or \"opt out\" to opt in or out of conversions on their own posts as well (posted with this app's account).";
 
     await withRateLimitRetry(async () => candidatePost.addComment({ text: permissionPrompt + "\r\n\r\n" + selfTextBot }));
     
@@ -291,7 +331,7 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
           kind: "image",
           // @ts-expect-error multiple images supports array but only of one image right now, multiple later supposedly
           imageUrls: assets,
-          // @ts-expect-error body text undocumented support
+          // @ts-expect-error not clear why error here - body text undocumented support?
           text: bodyText,
         }));
       console.log("post submitted: " + sourcePost.title);
@@ -324,7 +364,7 @@ async function doesPostHaveDuplicatesByTitle(targetPost: Post, crossRefPosts: Li
   for await (var crossRefPost of crossRefPosts) {
     //console.log("checking against: " + crossRefPost.title);
     var titleSimilarity = compareTitleSimilarity(targetPost.title, crossRefPost.title);
-    if(titleSimilarity > 0.7) {
+    if(titleSimilarity > titleSimilarityThreshold) {
       var date1 = chrono.strict.parseDate(targetPost.title);
       var date2 = chrono.strict.parseDate(crossRefPost.title);
       if (date1 !== null && date2 !== null) {
@@ -466,7 +506,8 @@ async function isPostValidForConversion(post: Post): Promise<boolean> {
     }
 
     var otherPostsByAuthorInSub = reddit.searchPosts({
-      query: 'author:' + post.authorName + " subreddit:" + context.subredditName 
+      subredditName:context.subredditName,
+      query: 'author:' + post.authorName
     });
     if (await doesPostHaveDuplicatesByTitle(post, otherPostsByAuthorInSub)) {
       //console.log("post already converted by OP: " + post.title);
@@ -480,8 +521,8 @@ async function getCompatibleGalleryItems(gallery: GalleryMedia[]): Promise<Galle
   var compatibleItems: GalleryMedia[] = [];
   for await (var galleryItem of gallery) {
     if (galleryItem.url.includes(".jpeg") || 
-    galleryItem.url.includes(".jpg") ||
-    galleryItem.url.includes(".png")) {
+        galleryItem.url.includes(".jpg") ||
+        galleryItem.url.includes(".png")) {
       compatibleItems.push(galleryItem);
       //console.log("compatible item found: " + galleryItem.url);
     }
@@ -489,34 +530,60 @@ async function getCompatibleGalleryItems(gallery: GalleryMedia[]): Promise<Galle
   return compatibleItems;
 }
 
+async function getTheOtherSubs(): Promise<[string,string]> {
+  var currentSubreddit = await reddit.getCurrentSubreddit();
+  if (currentSubreddit.name === crossviewSubName) {
+    return [parallelviewSubName,anaglyphSubName];
+  } else if (currentSubreddit.name === parallelviewSubName) {
+    return [crossviewSubName,anaglyphSubName];
+  } else if (currentSubreddit.name === anaglyphSubName) {
+    return [crossviewSubName,parallelviewSubName];
+  } else {
+    throw new Error(`Unhandled subreddit: ${currentSubreddit.name}`);
+  }
+}
+
 app.post('/internal/on-comment-create', async (c) => {
+  console.log("\r\n\r\n")
   const input = await c.req.json<OnCommentCreateRequest>();
   const commentV2 = input.comment;
 
   console.log("comment received");
 
+  var commentPost = await reddit.getPostById(input!.post?.id! as `t3_${string}`);
+  var comment = await reddit.getCommentById(commentV2!.id as `t1_${string}`);
+
+  if (commentPost.authorName === context.appSlug) {
+    console.log("comment author matches");
+    if (compareTitleSimilarity(commentPost.title, replyPostTitle) > titleSimilarityThreshold) {
+      console.log("post title matches");
+      if (comment.body.toLowerCase().includes('yes')) {
+        console.log("body matches");
+
+        var [otherSub1,otherSub2] = await getTheOtherSubs();
+        var sub1PostsByCommenter = reddit.searchPosts({
+          subredditName:otherSub1,
+          query:"author:" + comment.authorName
+        });
+        var sub2PostsByCommenter = reddit.searchPosts({
+          subredditName:otherSub2,
+          query:"author:" + comment.authorName
+        });
+
+        await findAndConvertPostsByUserAsUser(otherSub1, sub1PostsByCommenter);
+        await findAndConvertPostsByUserAsUser(otherSub2, sub2PostsByCommenter);
+      }
+    }
+  }
+
   if (commentV2?.body.toLowerCase().includes("!swap")) {
-    console.log("swap command received");
-    var post = await reddit.getPostById(input!.post?.id! as `t3_${string}`);
-    var comment = await reddit.getCommentById(commentV2.id as `t1_${string}`);
-
-    var compatibleItems = await getCompatibleGalleryItems(post.gallery);
-    if (compatibleItems.length === 0) {
-      console.log("no compatible items found for post: " + post.title);
-      await comment.reply({text:"This doesn't look like something I can convert. Sorry.\r\n\r\n" + selfTextBot});
-      return ok(c);
-    }
-    if (compatibleItems.length > 1) { //TODO: remove when added
-      console.log("Devvit doesn't allow gallery uploads yet: " + post.title);
-      await comment.reply({text:"Devvit doesn't let me convert galleries yet. Sorry.\r\n\r\n" + selfTextBot}); //TODO: fix this when Devvit allows it
-      return ok(c);
-    }
-    if (post.secureMedia !== undefined) {
-      console.log("can't do videos")
-      await comment.reply({text:"This doesn't look like something I can convert. Sorry.\r\n\r\n" + selfTextBot});
+      console.log("swap command received");
+    if (!await isPostValidForConversion(commentPost)) {
+      await comment.reply({text:"This doesn't look like something this app can convert. Sorry.\r\n\r\n" + selfTextBot});
       return ok(c);
     }
 
+    var compatibleItems = await getCompatibleGalleryItems(commentPost.gallery);
     console.log("about to try the conversion");
     var swappedImage = await downloadConvertAndUploadImage(compatibleItems.at(0)?.url!,context.subredditName===crossviewSubName,false);
     await comment.reply({text:"Here's your swap: " + swappedImage + "\r\n\r\n" + selfTextBot});
@@ -525,16 +592,71 @@ app.post('/internal/on-comment-create', async (c) => {
   return ok(c);
 });
 
+async function findAndConvertPostsByUserAsUser(otherSubName:string, posts:Listing<Post>) {
+  console.log("converting posts by user as user");
+  for await (var postToConvert of posts) {
+    if (!await isPostValidForConversion(postToConvert)) {
+      console.log("post not suitable for conversion: " + postToConvert.title);
+      continue;
+    }
+    console.log("found suitable post: " + postToConvert.title);
+    var compatibleItems = await getCompatibleGalleryItems(postToConvert.gallery);
+    var assets: string[] = [];
+    for await (var galleryItem of compatibleItems) {
+      assets.push(await downloadConvertAndUploadImage(galleryItem.url, otherSubName === crossviewSubName, context.subredditName === anaglyphSubName));
+      console.log("asset uploaded for gallery item: " + galleryItem.url);
+    }
+    try {
+      await withRateLimitRetry(async () => 
+        await reddit.submitCustomPost({
+          runAs:"USER",
+          subredditName: context.subredditName,
+          title: postToConvert.title,
+          entry:"default",
+          userGeneratedContent: {
+            // @ts-expect-error not clear why needed - body text undocumented support?
+            text: postToConvert.body,
+            imageUrls: assets,
+          }
+        })
+        // await reddit.submitPost({
+        //   runAs:"USER",
+        //   subredditName: context.subredditName,
+        //   title: postToConvert.title,
+        //   kind: "image",
+        //   imageUrls: assets,
+        //   // @ts-expect-error not clear why needed - body text undocumented support?
+        //   text: postToConvert.body
+        // })
+      );
+    } catch (error: any) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("is being created asynchronously and should be updated in the subreddit soon.")) {
+        console.log("post submitted as user: " + postToConvert.title);
+      } else {
+        console.log("error during submit as user of " + postToConvert.title + ": " + error.message);
+        continue;
+      }
+    }
+  }
+}
+
 function ok(c:Context) {
   return c.json<TriggerResponse>({}, 200);
 }
 
 app.post("/internal/onAppInstall", async (c) => {
-  console.log("app installed!")
+  console.log("\r\n\r\napp installed!")
   return ok(c);
 });
 
 app.post("/internal/onAppUpgrade", async (c) => {
-  console.log("app upgraded!")
+  console.log("\r\n\r\napp upgraded!")
+  return ok(c);
+});
+
+
+app.post('/api/whatever', async (c) => {
+  console.log("\r\n\r\ncustom post thing fired")
   return ok(c);
 });
