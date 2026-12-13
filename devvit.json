@@ -8,6 +8,14 @@
   "dev": {
     "subreddit": "stereomancerapp_dev"
   },
+  "post": {
+    "dir": "src/client",
+    "entrypoints": {
+      "default": {
+        "entry": "default.html"
+      }
+    }
+  },
   "triggers": {
     "onPostSpoilerUpdate":"/internal/toggleSpoilerToTest",
     "onPostFlairUpdate":"/internal/toggleFlairToWipe",

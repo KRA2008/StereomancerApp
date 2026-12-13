@@ -1,14 +1,11 @@
 import { Context, Hono } from 'hono';
 import { serve } from '@hono/node-server';
-import { createServer, getServerPort, reddit, context, media, Listing, Post, GalleryMedia} from '@devvit/web/server';
+import { createServer, getServerPort, reddit, context, media, Listing, Post, GalleryMedia } from '@devvit/web/server';
 import { redis } from '@devvit/redis';
 import { Image } from 'imagescript';
 import { CmpStr } from 'cmpstr';
 import * as chrono from 'chrono-node';
-import type {
-  OnCommentCreateRequest,
-  TriggerResponse,
-} from '@devvit/web/shared';
+import type { OnCommentCreateRequest, TriggerResponse } from '@devvit/web/shared';
 
 const crossviewSubName = "stereomancerapp_dev";
 const parallelviewSubName = "h84fs78FSDh83fsH87sf7";
@@ -139,11 +136,18 @@ async function findOrCreateReplyPostInThisSub(): Promise<void> {
     }
   }
   console.log("no reply post here (" + context.subredditName + "). creating one.");
-  var postId = await reddit.submitPost({
+  // var postId = await reddit.submitPost({
+  //   subredditName: context.subredditName,
+  //   title: replyPostTitle,
+  //   text: replyPostBody
+  // });
+
+  var postId = await reddit.submitCustomPost({
     subredditName: context.subredditName,
     title: replyPostTitle,
-    text: replyPostBody
+    entry:"default"
   });
+
   await redis.hSet(replyPostKey,{id:postId.id});
 }
 
@@ -385,8 +389,12 @@ async function doesPostHaveDuplicatesByTitle(targetPost: Post, crossRefPosts: Li
   return false;
 }
 
+async function downloadImage(url:string): Promise<Image> {
+  return await Image.decode(await (await fetch(url)).arrayBuffer());
+}
+
 async function downloadConvertAndUploadImage(url: string, isCrossSource: boolean, isToAnaglyph: boolean): Promise<string> {
-  var originalImage = await Image.decode(await (await fetch(url)).arrayBuffer());
+  var originalImage = await downloadImage(url);
 
   if (!isToAnaglyph) {
     var canvas = new Image(originalImage.width, originalImage.height);
@@ -415,7 +423,11 @@ async function downloadConvertAndUploadImage(url: string, isCrossSource: boolean
     }
   }
 
-  var pngBuffer = await canvas.encodePNG();
+  return await uploadImage(canvas);
+}
+
+async function uploadImage(image:Image): Promise<string> {
+  var pngBuffer = await image.encodePNG();
   var asset = await media.upload({
     url: 'data:image/png;base64,' + Buffer.from(pngBuffer).toString("base64"),
     type: "image"
@@ -543,6 +555,28 @@ async function getTheOtherSubs(): Promise<[string,string]> {
   }
 }
 
+app.post('/api/permission', async (c) => {
+  var currentUser = await reddit.getCurrentUser();
+  console.log("current user: " + JSON.stringify(currentUser));
+  var [otherSub1,otherSub2] = await getTheOtherSubs();
+
+  var sub1PostsByCommenter = reddit.searchPosts({
+    subredditName:otherSub1,
+    query:"author:" + currentUser?.username
+  });
+  await findAndConvertPostsByUserAsUser(otherSub1, sub1PostsByCommenter);
+
+  if (context.subredditName == anaglyphSubName) {
+    var sub2PostsByCommenter = reddit.searchPosts({
+      subredditName:otherSub2,
+      query:"author:" + currentUser?.username
+    });
+    await findAndConvertPostsByUserAsUser(otherSub2, sub2PostsByCommenter);
+  }
+
+  return ok(c);
+});
+
 app.post('/internal/on-comment-create', async (c) => {
   console.log("\r\n\r\n")
   const input = await c.req.json<OnCommentCreateRequest>();
@@ -587,6 +621,19 @@ app.post('/internal/on-comment-create', async (c) => {
     console.log("about to try the conversion");
     var swappedImage = await downloadConvertAndUploadImage(compatibleItems.at(0)?.url!,context.subredditName===crossviewSubName,false);
     await comment.reply({text:"Here's your swap: " + swappedImage + "\r\n\r\n" + selfTextBot});
+  }
+
+  if (commentV2?.body.toLowerCase().includes("!align")) {
+    console.log("align command received");
+    if (!await isPostValidForConversion(commentPost)) {
+      await comment.reply({text:"This doesn't look like something this app can align. Sorry.\r\n\r\n" + selfTextBot});
+      return ok(c);
+    }
+
+    var compatibleItems = await getCompatibleGalleryItems(commentPost.gallery);
+    console.log("about to try to align");
+    var unaligned = await downloadImage(compatibleItems.at(0)?.url!);
+    
   }
 
   return ok(c);
