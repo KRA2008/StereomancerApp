@@ -26,8 +26,7 @@ const postCreationLimit = 2;
 const permissionRequestLimit = 2;
 const titleSimilarityThreshold = 0.7;
 const selfTextBot = `*This is an app. It exists to create a bridge between people with different viewing preferences and abilities. Message [KRA2008](https://chat.reddit.com/user/t2_6cu67) if you have questions or comments about this app.*`
-const replyPostTitle = "Comment \"yes\" in this post to allow StereomancerApp to create a conversion post in this subreddit for your account"
-const replyPostBody = "The Reddit developer platform (Devvit) allows this app to create a post in this subreddit using your account on your behalf if you give it permission to do so. The post this app will create in this subreddit will be a conversion of the post of yours from another subreddit. This means YOU will receive all the upvotes and comments for the conversion post instead of this app. However, Devvit requires that you take a deliberate action in the subreddit in order to give an app the power to make the post for you in that subreddit. If you ended up at this post because of a comment where this app asked for your permission to convert your post, just comment \"yes\" on this post to allow conversion of your original post and the creation of a post in this subreddit with your account.\r\n\r\n" + selfTextBot
+const replyPostTitle = "StereomancerApp can convert your post and post it to this subreddit with your account"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -145,7 +144,11 @@ async function findOrCreateReplyPostInThisSub(): Promise<void> {
   var postId = await reddit.submitCustomPost({
     subredditName: context.subredditName,
     title: replyPostTitle,
-    entry:"default"
+    entry:"default",
+    styles: {
+      backgroundColor: '#FFFFFFFF',
+      backgroundColorDark: '#0B1416FF'
+    },
   });
 
   await redis.hSet(replyPostKey,{id:postId.id});
@@ -214,13 +217,7 @@ async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: 
 
     console.log("requesting permission: " + candidatePost.title);
 
-    const permissionPrompt = "This app can convert your post to share it with the people over on r/" + crossRefSubName + ". Would you like to allow this? Here are some options: \r\n\r\n" +
-      (replyPostPermalink !== "" ? "1. Go to [this post](" + replyPostPermalink + ") and comment \"yes\" for the conversion to be made and posted with your account (so you get the upvotes and comments). Sorry, but at the moment the Reddit developer platform (Devvit) requires one comment in the destination subreddit for every individual conversion in order for it to be made with your account.\r\n\r\n" : "") + 
-      "1. Reply \"yes\" to this comment to allow conversion of this post only, posted with this app's account.\r\n\r\n" +
-      "1. Reply \"yes all\" to this comment to allow conversion of this and all your future posts, posted with this app's account, and end these permission requests.\r\n\r\n" +
-      "1. Reply \"opt out\" to opt out of all conversions and permission requests.\r\n\r\n" +
-      "1. If you don't reply at all nothing will happen, and any other reply may or may not be seen by this app's developer, so please message [KRA2008](https://chat.reddit.com/user/t2_6cu67) instead.\r\n\r\n" +
-      "\r\nAnyone else can also reply here with \"yes all\" or \"opt out\" to opt in or out of conversions on their own posts as well (posted with this app's account).";
+    const permissionPrompt = "It looks like your post is being well-received. Would you like to convert your post and share it with the people over on r/" + crossRefSubName + "? The conversion post will be made with your account so you get all the karma and comments. Check out [this post](" + replyPostPermalink + ") to proceed with the conversion or to opt out of these conversion requests.\r\n\r\nUnfortunately you do have to go over and grant permission for every individual conversion.";
 
     await withRateLimitRetry(async () => candidatePost.addComment({ text: permissionPrompt + "\r\n\r\n" + selfTextBot }));
     

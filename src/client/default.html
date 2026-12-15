@@ -2,14 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Page Title</title>
+  <title>StereomancerApp Permission</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
 </head>
 <body>
-  <main>
-    <h1>Hello, World!</h1>
-    <button id="noButton">No</button>
-    <button id="yesButton">Yes</button>
-    <script src="default.js"></script>
-  </main>
+  <div id="app">
+    <p>StereomancerApp can convert posts of yours from {{ message }} and post the conversions here with your account. Click below to choose a post:</p>
+    <button id="noButton">No, opt out of permission requests</button>
+    <button id="yesButton">Yes, convert and post as me</button>
+  </div>
+  <script type="module" src="./default.ts"></script>
 </body>
 </html>
