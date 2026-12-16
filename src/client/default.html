@@ -1,17 +1,28 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>StereomancerApp Permission</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
-</head>
-<body>
-  <div id="app">
-    <p>StereomancerApp can convert posts of yours from {{ message }} and post the conversions here with your account. Click below to choose a post:</p>
-    <button id="noButton">No, opt out of permission requests</button>
-    <button id="yesButton">Yes, convert and post as me</button>
-  </div>
-  <script type="module" src="./default.ts"></script>
-</body>
+  <head>
+    <meta charset="UTF-8">
+    <title>StereomancerApp Permission</title>
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="./default.js"></script>
+  </head>
+  <body>
+    <div>
+      <p id="introMessage">Loading...</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Origin</th>
+            <th>Title</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="postsTable">
+        </tbody>
+      </table>
+      <p>If you don't want to be prompted by the app about converting your posts you can opt out below. If you want to opt back in in the future just find this post and tap the opt in button.</p>
+      <button id="optInButton">Opt in for permission requests</button>
+      <button id="optOutButton">Opt out of permission requests</button>
+    </div>
+  </body>
 </html>

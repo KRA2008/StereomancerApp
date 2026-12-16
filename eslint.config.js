@@ -29,6 +29,7 @@ export default defineConfig([
       '@typescript-eslint/no-floating-promises': 'error',
       'no-undef': 'off',
       'no-unused-vars': 'off',
+      "no-var": "error",
     },
   },
 ]);
