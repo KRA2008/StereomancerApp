@@ -570,11 +570,18 @@ app.post('/api/grantPermission', async (c) => {
   return c.json({}, 200);
 });
 
-app.post('/api/optOut', (c) => {
+app.post('/api/optOut', async (c) => {
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hSet(currentUserName!, {"optOut": "true"});
+  await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
+  console.log("opt out for all future prompts: " + currentUserName);
   return ok(c);
 });
 
-app.post('/api/optIn', (c) => {
+app.post('/api/optIn', async (c) => {
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hDel(currentUserName!,["optOut"]);
+  console.log("opt in for future prompts: " + currentUserName);
   return ok(c);
 });
 

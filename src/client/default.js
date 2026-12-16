@@ -21,7 +21,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (subs[2] !== undefined) {
         introMessage += " and r/" + subs[2];
     }
-    introMessage += " for you to make them viewable by people who prefer r/" + subs[0] + " and then post them for you with your account. Tap a button below to allow this or tap the opt-out button to stop all future permission requests.";
+    introMessage += " for you to make them viewable by people who prefer r/" + subs[0] + " and then post them for you with <em>your</em> account. Tap a \"Convert\" button below to convert a post or tap the opt-out button to stop all future permission requests.";
     document.getElementById('introMessage').textContent = introMessage;
 
     const table = document.getElementById('postsTable');
