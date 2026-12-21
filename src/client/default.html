@@ -8,21 +8,28 @@
   </head>
   <body>
     <div>
-      <p id="introMessage">Loading...</p>
-      <table>
-        <thead>
-          <tr>
-            <th>Post Origin</th>
-            <th>Post Title</th>
-            <th>Convert</th>
-          </tr>
-        </thead>
-        <tbody id="postsTable">
-        </tbody>
-      </table>
-      <p>If you don't want to be prompted by the app about converting your posts you can opt out below. If you want to opt back in in the future just find this post and tap the opt in button.</p>
-      <button id="optInButton">Opt in for permission requests</button>
-      <button id="optOutButton">Opt out of permission requests</button>
+      <div id="loadingMessageDiv">
+        <p>Loading...</p>
+      </div>
+      <div id="permissionDiv" hidden>
+        <p id="introMessage"></p>
+        <table>
+          <thead>
+            <tr>
+              <th>Post Origin</th>
+              <th>Post Title</th>
+              <th>Convert</th>
+            </tr>
+          </thead>
+          <tbody id="postsTable">
+          </tbody>
+        </table>
+        <p>If you don't want to have to come here to grant conversion permission every time, you can grant StereomancerBot permission to silently convert your posts automatically. HOWEVER, these silent and automatic conversions will be posted with the StereomancerBot account instead (but with text that credits your account).</p>
+        <button id="autoConvertButton"></button>
+        <br/>
+        <p>If you don't want the app to do any conversions of your posts and to leave you alone completely you can opt out below. If you want to opt back in in the future just find this post and tap the opt in button.</p>
+        <button id="silenceButton"></button>
+      </div>
     </div>
   </body>
 </html>

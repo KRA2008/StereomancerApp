@@ -21,7 +21,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (subs[2] !== undefined) {
         introMessage += " and r/" + subs[2];
     }
-    introMessage += " for you to make them viewable by people who prefer r/" + subs[0] + " and then post them for you with <em>your</em> account. Tap a \"Convert\" button below to convert a post or tap the opt-out button to stop all future permission requests.";
+    introMessage += " for you to make them viewable by people who prefer r/" + subs[0] + ", and then post them for you with <strong>your</strong> account. Tap a \"Convert\" button to convert a post. The Reddit developer platform (Devvit) requires explicit permission every time for a post to be made by StereomancerBot using your account.";
     document.getElementById('introMessage').textContent = introMessage;
 
     const table = document.getElementById('postsTable');
@@ -56,27 +56,78 @@ window.addEventListener('DOMContentLoaded', async () => {
         row.appendChild(c3);
         table.appendChild(row);
     }
-    
-    document.getElementById('optOutButton').addEventListener('click', async (e) => {
-        var response = await fetch('/api/optOut', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' }
-        });
 
-        var result = await response.json();
-        console.log(result);
-    });    
-    
-    document.getElementById('optInButton').addEventListener('click', async (e) => {
-        var response = await fetch('/api/optIn', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' }
-        });
+    await getAutomaticStatus();
 
-        var result = await response.json();
-        console.log(result);
-    });
+    await getSilenceStatus();
+
+    document.getElementById('loadingMessageDiv').setAttribute("hidden","");
+    document.getElementById('permissionDiv').removeAttribute("hidden");
 });
+
+async function getSilenceStatus() {
+    const silenceStatusFetch = await fetch('/api/isOptedOut', {
+        method: 'GET'
+    });
+    const silenceStatus = await silenceStatusFetch.json();
+    const silenceButton = document.getElementById('silenceButton');
+    silenceButton.innerText = silenceStatus.isOptedOut ? 'Opt IN to permission requests' : 'Opt OUT of permission requests';
+    if (silenceStatus.isOptedOut) {
+        silenceButton.addEventListener('click', async() => {
+            var response = await fetch('/api/optIn', {
+                method: 'POST'
+            });
+
+            var result = await response.json();
+            console.log("opt in response:" + result);
+
+            await getSilenceStatus();
+        }, {once: true});
+    } else {        
+        silenceButton.addEventListener('click', async() => {
+            var response = await fetch('/api/optOut', {
+                method: 'POST'
+            });
+
+            var result = await response.json();
+            console.log("opt out response:" + result);
+
+            await getSilenceStatus();
+        }, {once: true});
+    }
+}
+
+async function getAutomaticStatus() {
+    const automaticStatusFetch = await fetch('/api/isAutomatic', {
+        method: 'GET'
+    });
+    const automaticStatus = await automaticStatusFetch.json();
+    const automaticButton = document.getElementById('autoConvertButton');
+    automaticButton.innerText = (!automaticStatus.isAutomatic) ? 'Opt IN to automatic conversion' : 'Opt OUT of automatic conversion';
+    if (!automaticStatus.isAutomatic) {
+        automaticButton.addEventListener('click', async() => {
+            var response = await fetch('/api/automaticOn', {
+                method: 'POST'
+            });
+
+            var result = await response.json();
+            console.log("automatic on response:" + result);
+
+            await getAutomaticStatus();
+        }, {once: true});
+    } else {        
+        automaticButton.addEventListener('click', async() => {
+            var response = await fetch('/api/automaticOff', {
+                method: 'POST'
+            });
+
+            var result = await response.json();
+            console.log("automatic off response:" + result);
+
+            await getAutomaticStatus();
+        }, {once: true});
+    }
+}
 
 
 

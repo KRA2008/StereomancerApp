@@ -570,7 +570,17 @@ app.post('/api/grantPermission', async (c) => {
   return c.json({}, 200);
 });
 
+app.get('/api/isOptedOut', async (c) => {
+  console.log("opt out fetched");
+  const currentUserName = await reddit.getCurrentUsername();
+
+  const isOptedOut = await redis.hGet(currentUserName!,"optOut");
+
+  return c.json({isOptedOut:isOptedOut}, 200);
+});
+
 app.post('/api/optOut', async (c) => {
+  console.log("opting out");
   const currentUserName = await reddit.getCurrentUsername();
   await redis.hSet(currentUserName!, {"optOut": "true"});
   await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
@@ -579,9 +589,36 @@ app.post('/api/optOut', async (c) => {
 });
 
 app.post('/api/optIn', async (c) => {
+  console.log("opting in");
   const currentUserName = await reddit.getCurrentUsername();
   await redis.hDel(currentUserName!,["optOut"]);
   console.log("opt in for future prompts: " + currentUserName);
+  return ok(c);
+});
+
+app.get('/api/isAutomatic', async (c) => {
+  console.log("automatic fetched");
+  const currentUserName = await reddit.getCurrentUsername();
+
+  const isAutomatic = await redis.hGet(currentUserName!,"automatic");
+
+  return c.json({isautomatic:isAutomatic}, 200);
+});
+
+app.post('/api/automaticOn', async (c) => {
+  console.log("automatic on called");
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hSet(currentUserName!, {"automatic": "true"});
+  await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
+  console.log("automatic on: " + currentUserName);
+  return ok(c);
+});
+
+app.post('/api/automaticOff', async (c) => {
+  console.log("automatic off called");
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hDel(currentUserName!,["automatic"]);
+  console.log("automatic off: " + currentUserName);
   return ok(c);
 });
 
