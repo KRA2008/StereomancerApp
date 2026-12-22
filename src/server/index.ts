@@ -21,12 +21,12 @@ const postAgeMinimumHours = 0;
 const processedRecordLifespanSeconds = 240;
 const optInOutRecordLifespanSeconds = 240; //remember forever in prod
 
-const replyPostKey = "thisSubReplyPost";
+const replyPostKeySuffix = "ReplyPost";
 const postCreationLimit = 2;
 const permissionRequestLimit = 2;
 const titleSimilarityThreshold = 0.7;
 const selfTextBot = `*This is an app. It exists to create a bridge between people with different viewing preferences and abilities. Message [KRA2008](https://chat.reddit.com/user/t2_6cu67) if you have questions or comments about this app.*`
-const replyPostTitle = "StereomancerApp can convert for you and give you all the credit"
+const replyPostTitle = "StereomancerApp can convert for you and post it here with your account"
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -83,6 +83,7 @@ app.post("/internal/toggleFlairToWipe", async (c) => {
 app.post("/internal/toggleSpoilerToTest", async (c) => {
 //app.post("/internal/scheduler/regular-interval-task-example", async (c) => {
   console.log("\r\n\r\n");
+  console.log("starting run in " + context.subredditName);
 
   const [otherSub1,otherSub2] = getTheOtherSubs();
   const isInAnaglyph = context.subredditName === anaglyphSubName;
@@ -120,65 +121,246 @@ app.post("/internal/toggleSpoilerToTest", async (c) => {
   return ok(c);
 });
 
+
+
+app.post('/api/grantPermission', async (c) => {
+  console.log("\r\n\r\n");
+  console.log("grant permision request received");
+  //console.log("grant permission request received: " + JSON.stringify(c));
+  const postId = await c.req.json<string>();
+  console.log("permission granted for: " + JSON.stringify(postId));
+  const post = await reddit.getPostById(postId as `t3_${string}`);
+  const currentUser = await reddit.getCurrentUser();
+  if (post.authorName != currentUser?.username) {
+    console.log("post author was wrong, can't convert it");
+    return error(c);
+  }
+  if (!await isPostValidForConversion(post)) {
+    console.log("post not valid for conversion");
+    return error(c);
+  }
+  await convertAndSubmitPostAsUser(post);
+
+  return c.json({}, 200);
+});
+
+app.get('/api/isOptedOut', async (c) => {
+  console.log("opt out fetched");
+  const currentUserName = await reddit.getCurrentUsername();
+
+  const isOptedOut = await redis.hGet(currentUserName!,"optOut");
+
+  return c.json({isOptedOut:isOptedOut}, 200);
+});
+
+app.post('/api/optOut', async (c) => {
+  console.log("\r\n\r\n");
+  console.log("opting out");
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hSet(currentUserName!, {"optOut": "true"});
+  await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
+  console.log("opt out for all future prompts: " + currentUserName);
+  return ok(c);
+});
+
+app.post('/api/optIn', async (c) => {
+  console.log("\r\n\r\n");
+  console.log("opting in");
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hDel(currentUserName!,["optOut"]);
+  console.log("opt in for future prompts: " + currentUserName);
+  return ok(c);
+});
+
+app.get('/api/isAutomatic', async (c) => {
+  console.log("\r\n\r\n");
+  console.log("automatic fetched");
+  const currentUserName = await reddit.getCurrentUsername();
+
+  const automaticRecord = await redis.hGet(currentUserName!,"automatic");
+
+  const isAutomatic = automaticRecord !== undefined && automaticRecord;
+
+  console.log(currentUserName + " automatic: " + isAutomatic);
+  return c.json({isAutomatic:isAutomatic}, 200);
+});
+
+app.post('/api/automaticOn', async (c) => {
+  console.log("\r\n\r\n");
+  console.log("automatic on called");
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hSet(currentUserName!, {"automatic": "true"});
+  await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
+  console.log("automatic on: " + currentUserName);
+  return ok(c);
+});
+
+app.post('/api/automaticOff', async (c) => {
+  console.log("\r\n\r\n");
+  console.log("automatic off called");
+  const currentUserName = await reddit.getCurrentUsername();
+  await redis.hDel(currentUserName!,["automatic"]);
+  console.log("automatic off: " + currentUserName);
+  return ok(c);
+});
+
+app.get('/api/getPosts', async (c) => {
+  console.log("\r\n\r\n");
+  const posts = await findPostsByUserEligibleForConversion();
+  //console.log('posts requested. returning: ' + JSON.stringify(posts));
+  return c.json(posts, 200);
+});
+
+app.get('/api/getSubs', (c) => {
+  console.log("\r\n\r\n");
+  const result = [];
+  result.push(context.subredditName);
+  const others = getTheOtherSubs();
+  result.push(others[0]);
+  if (context.subredditName == anaglyphSubName) {
+    result.push(others[1]);
+  }
+  return c.json(result, 200);
+});
+
+app.post('/internal/on-comment-create', async (c) => {
+  console.log("\r\n\r\n")
+  const input = await c.req.json<OnCommentCreateRequest>();
+  const commentV2 = input.comment;
+
+  console.log("comment received");
+
+  const commentPost = await reddit.getPostById(input.post?.id as `t3_${string}`);
+  const comment = await reddit.getCommentById(commentV2!.id as `t1_${string}`);
+
+  if (commentPost.authorName === context.appSlug) {
+    console.log("comment author matches");
+    if (compareTitleSimilarity(commentPost.title, replyPostTitle) > titleSimilarityThreshold) {
+      console.log("post title matches");
+      if (comment.body.toLowerCase().includes('yes')) {
+        console.log("body matches");
+
+        const [otherSub1,otherSub2] = getTheOtherSubs();
+        const sub1PostsByCommenter = reddit.searchPosts({
+          subredditName:otherSub1,
+          query:"author:" + comment.authorName
+        });
+        const sub2PostsByCommenter = reddit.searchPosts({
+          subredditName:otherSub2,
+          query:"author:" + comment.authorName
+        });
+
+        await findAndConvertPostsByUserAsUser(otherSub1, sub1PostsByCommenter);
+        await findAndConvertPostsByUserAsUser(otherSub2, sub2PostsByCommenter);
+      }
+    }
+  }
+
+  if (commentV2?.body.toLowerCase().includes("!swap")) {
+      console.log("swap command received");
+    if (!await isPostValidForConversion(commentPost)) {
+      await comment.reply({text:"This doesn't look like something this app can convert. Sorry.\r\n\r\n" + selfTextBot});
+      return ok(c);
+    }
+
+    const compatibleItems = getCompatibleGalleryItems(commentPost.gallery);
+    console.log("about to try the conversion");
+    const swappedImage = await downloadConvertAndUploadImage(compatibleItems.at(0)!.url,context.subredditName===crossviewSubName,false);
+    await comment.reply({text:"Here's your swap: " + swappedImage + "\r\n\r\n" + selfTextBot});
+  }
+
+  if (commentV2?.body.toLowerCase().includes("!align")) {
+    console.log("align command received");
+    if (!await isPostValidForConversion(commentPost)) {
+      await comment.reply({text:"This doesn't look like something this app can align. Sorry.\r\n\r\n" + selfTextBot});
+      return ok(c);
+    }
+
+    //const compatibleItems = getCompatibleGalleryItems(commentPost.gallery);
+    console.log("about to try to align");
+    //const unaligned = await downloadImage(compatibleItems.at(0)!.url);
+    
+  }
+
+  return ok(c);
+});
+
 async function findOrCreateReplyPostInThisSub(): Promise<void> {
+  const storedReplyPermalink = await checkForStoredReplyPost(context.subredditName);
+
+  if (storedReplyPermalink === "") {
+    const replyPost = await reddit.submitCustomPost({
+      subredditName: context.subredditName,
+      title: replyPostTitle,
+      entry:"default",
+      styles: {
+        backgroundColor: '#FFFFFFFF',
+        backgroundColorDark: '#0B1416FF'
+      },
+    });
+    await redis.hSet(context.subredditName + replyPostKeySuffix,{id:replyPost.id});
+  }
+}
+
+async function findReplyPostInOtherSub(otherSub:string): Promise<string> {
+  const storedReplyPermalink = await checkForStoredReplyPost(otherSub);
+
+  if (storedReplyPermalink === "") {  
+    const otherSubReplyPosts = reddit.searchPosts({
+      subredditName:otherSub,
+      query:"author:" + context.appSlug + " self:yes title:\"" + replyPostTitle + "\""
+    });
+    let searchedReplyPost = undefined;
+    for await (const appPost of otherSubReplyPosts) {
+      console.log("post found while seeking reply post in " + otherSub + ": " + appPost.title);
+      if (compareTitleSimilarity(appPost.title, replyPostTitle) > titleSimilarityThreshold) {
+        searchedReplyPost = appPost;
+        console.log("found a reply post in " + otherSub + ", using it.");
+        break;
+      }
+    }
+    if (searchedReplyPost === undefined) {
+      console.log("couldn't find the reply post in " + otherSub + ". wait for it to be created on the next run or fix it.");
+      return "";
+    } else {
+      console.log("found reply post in " + otherSub + ". saving it: " + searchedReplyPost.id);
+      await redis.hSet(otherSub + replyPostKeySuffix,{id:searchedReplyPost.id});
+
+      return searchedReplyPost.permalink;
+    }
+  } else {
+    return storedReplyPermalink;
+  }
+}
+
+async function checkForStoredReplyPost(sub: string): Promise<string> {
+  const replyPostKey = sub + replyPostKeySuffix;
   const thisSubReplyId = await redis.hGet(replyPostKey,"id");
-  console.log("stored reply id in " + context.subredditName + ": " + thisSubReplyId);
+  console.log("stored reply id in " + sub + ": " + thisSubReplyId);
   if(thisSubReplyId !== undefined) {
     const replyPost = await reddit.getPostById(thisSubReplyId as `t3_{string}`);
     if (replyPost !== undefined &&
       replyPost.authorName === context.appSlug) { //aka author is not "[deleted]"
-      //console.log("post found in " + context.subredditName + " while seeking reply post: " + JSON.stringify(replyPost));
-      return;
+      console.log("post found while seeking reply post in " + sub + ": " + replyPost.title);
+      return replyPost.permalink;
     } else {
       console.log("post in redis but not on Reddit, cleaning up");
       await redis.del(replyPostKey);
     }
   }
-  console.log("no reply post here (" + context.subredditName + "). creating one.");
-  // var postId = await reddit.submitPost({
-  //   subredditName: context.subredditName,
-  //   title: replyPostTitle,
-  //   text: replyPostBody
-  // });
+  console.log("no reply post stored for " + sub);
 
-  const postId = await reddit.submitCustomPost({
-    subredditName: context.subredditName,
-    title: replyPostTitle,
-    entry:"default",
-    styles: {
-      backgroundColor: '#FFFFFFFF',
-      backgroundColorDark: '#0B1416FF'
-    },
-  });
-
-  await redis.hSet(replyPostKey,{id:postId.id});
-}
-
-async function findReplyPostInOtherSub(otherSub: string): Promise<string> {
-  const otherSubReplyPosts = reddit.searchPosts({
-    subredditName:otherSub,
-    query:"author:" + context.appSlug + " self:yes title:\"" + replyPostTitle + "\""
-  });
-  let replyPostPermalink = "";
-  for await (const appPost of otherSubReplyPosts) {
-    console.log("post found while seeking reply post in " + otherSub + ": " + appPost.title);
-    if (compareTitleSimilarity(appPost.title, replyPostTitle) > titleSimilarityThreshold) {
-      replyPostPermalink = appPost.permalink;
-      console.log("found a reply post in " + otherSub + ", using it.");
-      break;
-    }
-  }
-  if (replyPostPermalink === "") {
-    console.log("couldn't find the reply post in " + otherSub + ". wait for it to be created on the next run or fix it.");
-    return "";
-  }
-
-  return replyPostPermalink;
+  return "";
 }
 
 async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: string): Promise<void> {
   const replyPostPermalink = await findReplyPostInOtherSub(crossRefSubName);
   
+  if (replyPostPermalink === "") {
+    console.log("no reply post found in other sub to link in comments. not going to leave permission comments. try again later.");
+    return;
+  }
+
   console.log("making permission requests for: " + context.subredditName + " against " + crossRefSubName);
   let permissionRequestCount = 0;
   for await (const candidatePost of candidatePosts) {
@@ -217,7 +399,7 @@ async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: 
 
     console.log("requesting permission: " + candidatePost.title);
 
-    const permissionPrompt = "It looks like your post is being well-received. Would you like to convert your post and share it with the people over on r/" + crossRefSubName + "? The conversion post will be made with your account so you get all the karma and comments. Check out [this post](" + replyPostPermalink + ") to proceed with the conversion or to opt out of these conversion requests.\r\n\r\nUnfortunately you do have to go over and grant permission for every individual conversion.";
+    const permissionPrompt = "It looks like your post is being well-received. Would you like to have your post converted and shared with the people over on r/" + crossRefSubName + "? The conversion post will be made with your account so you get all the karma and comments.\r\n\r\nCheck out [this post](" + replyPostPermalink + ") to proceed with the conversion or to opt out of these conversion requests.";
 
     await withRateLimitRetry(async () => candidatePost.addComment({ text: permissionPrompt + "\r\n\r\n" + selfTextBot }));
     
@@ -231,10 +413,6 @@ async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: 
 async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: Listing<Post>, isCrossSource: boolean, isInAnaglyph: boolean):Promise<void> {
   console.log("finding and converting permitted posts from: " + sourceSubName);
   let processedCount = 0;
-  const posts = await sourcePosts.all();
-  const postsCount = posts.length;
-  
-  console.log("posts count: " + postsCount);
   for await (const sourcePost of sourcePosts) {
 
     if (!await isPostValidForConversion(sourcePost)) {
@@ -481,16 +659,16 @@ async function recreateTriggerPost(): Promise<void> {
 async function isPostValidForConversion(post: Post): Promise<boolean> {
   const compatibleItems = getCompatibleGalleryItems(post.gallery);
     if (compatibleItems.length === 0) {
-      //console.log("no compatible items found for post: " + post.title);
+      console.log("no compatible items found for post: " + post.title);
       return false;
     }
     if (compatibleItems.length > 1) { //TODO: remove when added
-      //console.log("Devvit doesn't allow gallery uploads yet: " + post.title);
+      console.log("Devvit doesn't allow gallery uploads yet: " + post.title);
       return false;
     }
 
     if (post.secureMedia !== undefined) {
-      //console.log("skipping video post: " + post.title);
+      console.log("skipping video post: " + post.title);
       return false;
     }
 
@@ -500,18 +678,18 @@ async function isPostValidForConversion(post: Post): Promise<boolean> {
     }
 
     if (post.score < 0.75) {
-      //console.log("skipping post due to low score: " + post.title);
+      console.log("skipping post due to low score: " + post.title);
       return false;
     }
 
     if (Date.now() - post.createdAt.getTime() < postAgeMinimumHours * 60 * 60 * 1000) {
-      //console.log("skipping post due to age: " + post.title);
+      console.log("skipping post due to age: " + post.title);
       return false;
     }
 
     const wasProcessed = await redis.hGet(post.id, "processed");
     if (wasProcessed === "true") {
-      //console.log("post already processed: " + post.title);
+      console.log("post already processed: " + post.title);
       return false;
     }
 
@@ -520,7 +698,7 @@ async function isPostValidForConversion(post: Post): Promise<boolean> {
       query: 'author:' + post.authorName
     });
     if (await doesPostHaveDuplicatesByTitle(post, otherPostsByAuthorInSub)) {
-      //console.log("post already converted by OP: " + post.title);
+      console.log("post already converted by OP: " + post.title);
       return false;
     }
 
@@ -534,7 +712,7 @@ function getCompatibleGalleryItems(gallery: GalleryMedia[]): GalleryMedia[] {
         galleryItem.url.includes(".jpg") ||
         galleryItem.url.includes(".png")) {
       compatibleItems.push(galleryItem);
-      //console.log("compatible item found: " + galleryItem.url);
+      console.log("compatible item found: " + galleryItem.url);
     }
   }
   return compatibleItems;
@@ -551,155 +729,6 @@ function getTheOtherSubs(): [string,string] {
     throw new Error(`Unhandled subreddit: ${context.subredditName}`);
   }
 }
-
-app.post('/api/grantPermission', async (c) => {
-  console.log("grant permision request received");
-  //console.log("grant permission request received: " + JSON.stringify(c));
-  const postId = await c.req.json<string>();
-  console.log("permission granted for: " + JSON.stringify(postId));
-  const post = await reddit.getPostById(postId as `t3_${string}`);
-  const currentUser = await reddit.getCurrentUser();
-  if (post.authorName != currentUser?.username) {
-    return error(c);
-  }
-  if (!await isPostValidForConversion(post)) {
-    return error(c);
-  }
-  await convertAndSubmitPost(post);
-
-  return c.json({}, 200);
-});
-
-app.get('/api/isOptedOut', async (c) => {
-  console.log("opt out fetched");
-  const currentUserName = await reddit.getCurrentUsername();
-
-  const isOptedOut = await redis.hGet(currentUserName!,"optOut");
-
-  return c.json({isOptedOut:isOptedOut}, 200);
-});
-
-app.post('/api/optOut', async (c) => {
-  console.log("opting out");
-  const currentUserName = await reddit.getCurrentUsername();
-  await redis.hSet(currentUserName!, {"optOut": "true"});
-  await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
-  console.log("opt out for all future prompts: " + currentUserName);
-  return ok(c);
-});
-
-app.post('/api/optIn', async (c) => {
-  console.log("opting in");
-  const currentUserName = await reddit.getCurrentUsername();
-  await redis.hDel(currentUserName!,["optOut"]);
-  console.log("opt in for future prompts: " + currentUserName);
-  return ok(c);
-});
-
-app.get('/api/isAutomatic', async (c) => {
-  console.log("automatic fetched");
-  const currentUserName = await reddit.getCurrentUsername();
-
-  const isAutomatic = await redis.hGet(currentUserName!,"automatic");
-
-  return c.json({isautomatic:isAutomatic}, 200);
-});
-
-app.post('/api/automaticOn', async (c) => {
-  console.log("automatic on called");
-  const currentUserName = await reddit.getCurrentUsername();
-  await redis.hSet(currentUserName!, {"automatic": "true"});
-  await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
-  console.log("automatic on: " + currentUserName);
-  return ok(c);
-});
-
-app.post('/api/automaticOff', async (c) => {
-  console.log("automatic off called");
-  const currentUserName = await reddit.getCurrentUsername();
-  await redis.hDel(currentUserName!,["automatic"]);
-  console.log("automatic off: " + currentUserName);
-  return ok(c);
-});
-
-app.get('/api/getPosts', async (c) => {
-  const posts = await findPostsByUserEligibleForConversion();
-  //console.log('posts requested. returning: ' + JSON.stringify(posts));
-  return c.json(posts, 200);
-});
-
-app.get('/api/getSubs', (c) => {
-  const result = [];
-  result.push(context.subredditName);
-  const others = getTheOtherSubs();
-  result.push(others[0]);
-  if (context.subredditName == anaglyphSubName) {
-    result.push(others[1]);
-  }
-  return c.json(result, 200);
-});
-
-app.post('/internal/on-comment-create', async (c) => {
-  console.log("\r\n\r\n")
-  const input = await c.req.json<OnCommentCreateRequest>();
-  const commentV2 = input.comment;
-
-  console.log("comment received");
-
-  const commentPost = await reddit.getPostById(input.post?.id as `t3_${string}`);
-  const comment = await reddit.getCommentById(commentV2!.id as `t1_${string}`);
-
-  if (commentPost.authorName === context.appSlug) {
-    console.log("comment author matches");
-    if (compareTitleSimilarity(commentPost.title, replyPostTitle) > titleSimilarityThreshold) {
-      console.log("post title matches");
-      if (comment.body.toLowerCase().includes('yes')) {
-        console.log("body matches");
-
-        const [otherSub1,otherSub2] = getTheOtherSubs();
-        const sub1PostsByCommenter = reddit.searchPosts({
-          subredditName:otherSub1,
-          query:"author:" + comment.authorName
-        });
-        const sub2PostsByCommenter = reddit.searchPosts({
-          subredditName:otherSub2,
-          query:"author:" + comment.authorName
-        });
-
-        await findAndConvertPostsByUserAsUser(otherSub1, sub1PostsByCommenter);
-        await findAndConvertPostsByUserAsUser(otherSub2, sub2PostsByCommenter);
-      }
-    }
-  }
-
-  if (commentV2?.body.toLowerCase().includes("!swap")) {
-      console.log("swap command received");
-    if (!await isPostValidForConversion(commentPost)) {
-      await comment.reply({text:"This doesn't look like something this app can convert. Sorry.\r\n\r\n" + selfTextBot});
-      return ok(c);
-    }
-
-    const compatibleItems = getCompatibleGalleryItems(commentPost.gallery);
-    console.log("about to try the conversion");
-    const swappedImage = await downloadConvertAndUploadImage(compatibleItems.at(0)!.url,context.subredditName===crossviewSubName,false);
-    await comment.reply({text:"Here's your swap: " + swappedImage + "\r\n\r\n" + selfTextBot});
-  }
-
-  if (commentV2?.body.toLowerCase().includes("!align")) {
-    console.log("align command received");
-    if (!await isPostValidForConversion(commentPost)) {
-      await comment.reply({text:"This doesn't look like something this app can align. Sorry.\r\n\r\n" + selfTextBot});
-      return ok(c);
-    }
-
-    //const compatibleItems = getCompatibleGalleryItems(commentPost.gallery);
-    console.log("about to try to align");
-    //const unaligned = await downloadImage(compatibleItems.at(0)!.url);
-    
-  }
-
-  return ok(c);
-});
 
 async function findPostsByUserEligibleForConversion(): Promise<Post[]> {
   const currentUser = await reddit.getCurrentUser();
@@ -772,12 +801,12 @@ async function findAndConvertPostsByUserAsUser(otherSubName:string, posts:Listin
   }
 }
 
-async function convertAndSubmitPost(post:Post): Promise<void> {
+async function convertAndSubmitPostAsUser(post:Post): Promise<void> {
   const compatibleItems = getCompatibleGalleryItems(post.gallery);
   const assets: string[] = [];
   for (const galleryItem of compatibleItems) {
     assets.push(await downloadConvertAndUploadImage(galleryItem.url, post.subredditName === crossviewSubName, context.subredditName === anaglyphSubName));
-    //console.log("asset uploaded for gallery item: " + galleryItem.url);
+    console.log("asset uploaded for gallery item: " + galleryItem.url);
   }
 
   try {

@@ -7,7 +7,7 @@
 //     }
 //     introMessage += " to make them compatible with " + response[0] + "and then post them using your account. Tap a button below to allow this or tap the opt-out button to stop all future permission requests.";
     
-//     document.getElementById('introMessage').textContent = introMessage;
+//     document.getElementById('introMessage').innerHTML = introMessage;
 // });
 
 //floopflop
@@ -17,12 +17,8 @@ window.addEventListener('DOMContentLoaded', async () => {
         method: 'GET'
     });
     const subs = await subsFetch.json();
-    let introMessage = "StereomancerApp can convert your posts from r/" + subs[1];
-    if (subs[2] !== undefined) {
-        introMessage += " and r/" + subs[2];
-    }
-    introMessage += " for you to make them viewable by people who prefer r/" + subs[0] + ", and then post them for you with <strong>your</strong> account. Tap a \"Convert\" button to convert a post. The Reddit developer platform (Devvit) requires explicit permission every time for a post to be made by StereomancerBot using your account.";
-    document.getElementById('introMessage').textContent = introMessage;
+    let introMessage = "StereomancerApp can convert your posts for you to make them viewable by people who prefer r/" + subs[0] + ", and then post them here for you <strong>with your account</strong>. Tap a \"Convert\" button to convert a post. The post will look just like you made it and you will receive all the karma and comments it generates. Please note: the Reddit developer platform (Devvit) requires explicit permission every time for a post to be made by StereomancerBot using your account.";
+    document.getElementById('introMessage').innerHTML = introMessage;
 
     const table = document.getElementById('postsTable');
     const postsFetch = await fetch('/api/getPosts', {
@@ -35,7 +31,9 @@ window.addEventListener('DOMContentLoaded', async () => {
         let c1 = document.createElement('td');
         c1.textContent = "r/" + post.subredditName;
         let c2 = document.createElement('td');
-        c2.textContent = post.title;
+        c2.textContent = new Date(post.createdAt).toLocaleDateString("en-US");
+        let c3 = document.createElement('td');
+        c3.textContent = post.title;
         let button = document.createElement('button');
         button.textContent = "Convert";
         console.log("post id at create: " + post.id);
@@ -47,13 +45,16 @@ window.addEventListener('DOMContentLoaded', async () => {
             });
             if (response.ok) {
                 button.textContent = "Done"
+            } else {
+                button.textContent = "Error"
             }
         }, {once: true});
-        let c3 = document.createElement('td');
-        c3.appendChild(button);
+        let c4 = document.createElement('td');
+        c4.appendChild(button);
         row.appendChild(c1);
         row.appendChild(c2);
         row.appendChild(c3);
+        row.appendChild(c4);
         table.appendChild(row);
     }
 
