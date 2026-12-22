@@ -26,7 +26,10 @@ const postCreationLimit = 2;
 const permissionRequestLimit = 2;
 const titleSimilarityThreshold = 0.7;
 const selfTextBot = `*This is an app. It exists to create a bridge between people with different viewing preferences and abilities. Message [KRA2008](https://chat.reddit.com/user/t2_6cu67) if you have questions or comments about this app.*`
-const replyPostTitle = "StereomancerApp can convert for you and post it here with your account"
+const replyPostTitle = "StereomancerApp can convert your posts for you and post them here with your account"
+
+const optOutKey = "optOut";
+const automaticKey = "automatic";
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -121,8 +124,6 @@ app.post("/internal/toggleSpoilerToTest", async (c) => {
   return ok(c);
 });
 
-
-
 app.post('/api/grantPermission', async (c) => {
   console.log("\r\n\r\n");
   console.log("grant permision request received");
@@ -132,11 +133,11 @@ app.post('/api/grantPermission', async (c) => {
   const post = await reddit.getPostById(postId as `t3_${string}`);
   const currentUser = await reddit.getCurrentUser();
   if (post.authorName != currentUser?.username) {
-    console.log("post author was wrong, can't convert it");
+    //console.log("post author was wrong, can't convert it");
     return error(c);
   }
   if (!await isPostValidForConversion(post)) {
-    console.log("post not valid for conversion");
+    //console.log("post not valid for conversion");
     return error(c);
   }
   await convertAndSubmitPostAsUser(post);
@@ -148,7 +149,7 @@ app.get('/api/isOptedOut', async (c) => {
   console.log("opt out fetched");
   const currentUserName = await reddit.getCurrentUsername();
 
-  const isOptedOut = await redis.hGet(currentUserName!,"optOut");
+  const isOptedOut = await redis.hGet(currentUserName!,optOutKey);
 
   return c.json({isOptedOut:isOptedOut}, 200);
 });
@@ -157,7 +158,7 @@ app.post('/api/optOut', async (c) => {
   console.log("\r\n\r\n");
   console.log("opting out");
   const currentUserName = await reddit.getCurrentUsername();
-  await redis.hSet(currentUserName!, {"optOut": "true"});
+  await redis.hSet(currentUserName!, {[optOutKey]: "true"});
   await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
   console.log("opt out for all future prompts: " + currentUserName);
   return ok(c);
@@ -167,7 +168,7 @@ app.post('/api/optIn', async (c) => {
   console.log("\r\n\r\n");
   console.log("opting in");
   const currentUserName = await reddit.getCurrentUsername();
-  await redis.hDel(currentUserName!,["optOut"]);
+  await redis.hDel(currentUserName!,[optOutKey]);
   console.log("opt in for future prompts: " + currentUserName);
   return ok(c);
 });
@@ -177,7 +178,7 @@ app.get('/api/isAutomatic', async (c) => {
   console.log("automatic fetched");
   const currentUserName = await reddit.getCurrentUsername();
 
-  const automaticRecord = await redis.hGet(currentUserName!,"automatic");
+  const automaticRecord = await redis.hGet(currentUserName!,automaticKey);
 
   const isAutomatic = automaticRecord !== undefined && automaticRecord;
 
@@ -189,7 +190,7 @@ app.post('/api/automaticOn', async (c) => {
   console.log("\r\n\r\n");
   console.log("automatic on called");
   const currentUserName = await reddit.getCurrentUsername();
-  await redis.hSet(currentUserName!, {"automatic": "true"});
+  await redis.hSet(currentUserName!, {[automaticKey]: "true"});
   await redis.expire(currentUserName!, optInOutRecordLifespanSeconds);
   console.log("automatic on: " + currentUserName);
   return ok(c);
@@ -199,7 +200,7 @@ app.post('/api/automaticOff', async (c) => {
   console.log("\r\n\r\n");
   console.log("automatic off called");
   const currentUserName = await reddit.getCurrentUsername();
-  await redis.hDel(currentUserName!,["automatic"]);
+  await redis.hDel(currentUserName!,[automaticKey]);
   console.log("automatic off: " + currentUserName);
   return ok(c);
 });
@@ -232,29 +233,6 @@ app.post('/internal/on-comment-create', async (c) => {
 
   const commentPost = await reddit.getPostById(input.post?.id as `t3_${string}`);
   const comment = await reddit.getCommentById(commentV2!.id as `t1_${string}`);
-
-  if (commentPost.authorName === context.appSlug) {
-    console.log("comment author matches");
-    if (compareTitleSimilarity(commentPost.title, replyPostTitle) > titleSimilarityThreshold) {
-      console.log("post title matches");
-      if (comment.body.toLowerCase().includes('yes')) {
-        console.log("body matches");
-
-        const [otherSub1,otherSub2] = getTheOtherSubs();
-        const sub1PostsByCommenter = reddit.searchPosts({
-          subredditName:otherSub1,
-          query:"author:" + comment.authorName
-        });
-        const sub2PostsByCommenter = reddit.searchPosts({
-          subredditName:otherSub2,
-          query:"author:" + comment.authorName
-        });
-
-        await findAndConvertPostsByUserAsUser(otherSub1, sub1PostsByCommenter);
-        await findAndConvertPostsByUserAsUser(otherSub2, sub2PostsByCommenter);
-      }
-    }
-  }
 
   if (commentV2?.body.toLowerCase().includes("!swap")) {
       console.log("swap command received");
@@ -389,7 +367,7 @@ async function askForPermission(candidatePosts: Listing<Post>, crossRefSubName: 
       continue;
     }
 
-    const userOptOut = await redis.hGet(candidatePost.authorName, "optOut");
+    const userOptOut = await redis.hGet(candidatePost.authorName, optOutKey);
     if (userOptOut !== null) {
       if (userOptOut === "true") {
         console.log("skipping post due to opt-out: " + candidatePost.title);
@@ -419,51 +397,13 @@ async function findAndConvertPermittedPosts(sourceSubName: string, sourcePosts: 
       continue;
     }
 
-    //console.log("checking post for permissions given: " + sourcePost.title);
-    let hasPermission = false;
-    for await (const comment of sourcePost.comments) {
-      //console.log("seeking permission requests for post: " + sourcePost.title);
-      if (comment.authorName === context.appSlug &&
-        comment.body.includes(context.subredditName)) {
-        for await (const reply of comment.replies) {
-          //console.log("seeking permission replies for post: " + sourcePost.title);
-          if (reply.authorName === sourcePost.authorName) {
-            //console.log("found a reply from OP: " + reply.body);
-            if (reply.body.toLowerCase().includes("yes")) {
-              hasPermission = true;
-              console.log("processing post with individual permission: " + sourcePost.title);
-            } else {
-              console.log("permission request yielded a non-conforming reply from OP: " + reply.body);
-            }
-          }
-
-          //anybody who wants to opt in or out here can do so
-          if (reply.body.toLowerCase().includes("yes all")) {
-            await redis.hSet(reply.authorName, {"optIn": "true"});
-            await redis.hSet(reply.authorName, {"optOut": "false"});
-            await redis.expire(reply.authorName, optInOutRecordLifespanSeconds);
-            console.log("opt-in for all future posts: " + reply.authorName);
-          } else if (reply.body.toLowerCase().includes("opt out")) {
-            await redis.hSet(reply.authorName, {"optOut": "true"});
-            await redis.hSet(reply.authorName, {"optIn": "false"});
-            await redis.expire(reply.authorName, optInOutRecordLifespanSeconds);
-            console.log("opt-out for all future posts: " + reply.authorName);
-          }
-        }
-      } else {
-        //console.log("skipping comment because not from app: " + comment.body);
-      }
-    }
-    //console.log("checking for opt-in status for user: " + sourcePost.authorName);
-
-    const isUserOptedIn = await redis.hGet(sourcePost.authorName, "optIn");
-    if (isUserOptedIn === "true") {
-      console.log("user opted in: " + isUserOptedIn);
-      hasPermission = hasPermission || isUserOptedIn === "true";
-    }
-
-    if(!hasPermission) {
+    const isUserOptedIn = await redis.hGet(sourcePost.authorName, automaticKey);
+    console.log("stored automatic: " + isUserOptedIn);
+    if (isUserOptedIn !== "true") {
+      console.log("user is NOT opted in to automatic: " + isUserOptedIn);
       continue;
+    } else {
+      console.log("user opted in to automatic: " + isUserOptedIn);
     }
 
     const compatibleItems = getCompatibleGalleryItems(sourcePost.gallery);
@@ -659,16 +599,16 @@ async function recreateTriggerPost(): Promise<void> {
 async function isPostValidForConversion(post: Post): Promise<boolean> {
   const compatibleItems = getCompatibleGalleryItems(post.gallery);
     if (compatibleItems.length === 0) {
-      console.log("no compatible items found for post: " + post.title);
+      //console.log("no compatible items found for post: " + post.title);
       return false;
     }
     if (compatibleItems.length > 1) { //TODO: remove when added
-      console.log("Devvit doesn't allow gallery uploads yet: " + post.title);
+      //console.log("Devvit doesn't allow gallery uploads yet: " + post.title);
       return false;
     }
 
     if (post.secureMedia !== undefined) {
-      console.log("skipping video post: " + post.title);
+      //console.log("skipping video post: " + post.title);
       return false;
     }
 
@@ -678,18 +618,18 @@ async function isPostValidForConversion(post: Post): Promise<boolean> {
     }
 
     if (post.score < 0.75) {
-      console.log("skipping post due to low score: " + post.title);
+      //console.log("skipping post due to low score: " + post.title);
       return false;
     }
 
     if (Date.now() - post.createdAt.getTime() < postAgeMinimumHours * 60 * 60 * 1000) {
-      console.log("skipping post due to age: " + post.title);
+      //console.log("skipping post due to age: " + post.title);
       return false;
     }
 
     const wasProcessed = await redis.hGet(post.id, "processed");
     if (wasProcessed === "true") {
-      console.log("post already processed: " + post.title);
+      //console.log("post already processed: " + post.title);
       return false;
     }
 
@@ -698,7 +638,7 @@ async function isPostValidForConversion(post: Post): Promise<boolean> {
       query: 'author:' + post.authorName
     });
     if (await doesPostHaveDuplicatesByTitle(post, otherPostsByAuthorInSub)) {
-      console.log("post already converted by OP: " + post.title);
+      //console.log("post already converted by OP: " + post.title);
       return false;
     }
 
@@ -712,7 +652,7 @@ function getCompatibleGalleryItems(gallery: GalleryMedia[]): GalleryMedia[] {
         galleryItem.url.includes(".jpg") ||
         galleryItem.url.includes(".png")) {
       compatibleItems.push(galleryItem);
-      console.log("compatible item found: " + galleryItem.url);
+      //console.log("compatible item found: " + galleryItem.url);
     }
   }
   return compatibleItems;
@@ -763,50 +703,12 @@ async function findPostsByUserEligibleForConversion(): Promise<Post[]> {
   return toConvert;
 }
 
-async function findAndConvertPostsByUserAsUser(otherSubName:string, posts:Listing<Post>): Promise<void> {
-  console.log("converting posts by user as user");
-  for await (const postToConvert of posts) {
-    if (!await isPostValidForConversion(postToConvert)) {
-      //console.log("post not suitable for conversion: " + postToConvert.title);
-      continue;
-    }
-    console.log("found suitable post: " + postToConvert.title);
-    const compatibleItems = getCompatibleGalleryItems(postToConvert.gallery);
-    const assets: string[] = [];
-    for (const galleryItem of compatibleItems) {
-      assets.push(await downloadConvertAndUploadImage(galleryItem.url, otherSubName === crossviewSubName, context.subredditName === anaglyphSubName));
-      //console.log("asset uploaded for gallery item: " + galleryItem.url);
-    }
-    try {
-      await withRateLimitRetry(async () => 
-        await reddit.submitPost({
-          runAs:"USER",
-          subredditName: context.subredditName,
-          title: postToConvert.title,
-          kind: "image",
-          imageUrls: assets,
-          // @ts-expect-error not clear why needed - body text undocumented support?
-          text: postToConvert.body
-        })
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (message.includes("is being created asynchronously and should be updated in the subreddit soon.")) {
-        console.log("post submitted as user: " + postToConvert.title);
-      } else {
-        console.log("error during submit as user of " + postToConvert.title + ": " + message);
-        continue;
-      }
-    }
-  }
-}
-
 async function convertAndSubmitPostAsUser(post:Post): Promise<void> {
   const compatibleItems = getCompatibleGalleryItems(post.gallery);
   const assets: string[] = [];
   for (const galleryItem of compatibleItems) {
     assets.push(await downloadConvertAndUploadImage(galleryItem.url, post.subredditName === crossviewSubName, context.subredditName === anaglyphSubName));
-    console.log("asset uploaded for gallery item: " + galleryItem.url);
+    //console.log("asset uploaded for gallery item: " + galleryItem.url);
   }
 
   try {
@@ -825,6 +727,9 @@ async function convertAndSubmitPostAsUser(post:Post): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes("is being created asynchronously and should be updated in the subreddit soon.")) {
       console.log("post submitted as user: " + post.title);
+
+      await redis.hSet(post.id, {"processed": "true", "processedDate": new Date().toISOString()});
+      await redis.expire(post.id, processedRecordLifespanSeconds);
     } else {
       console.log("error during submit as user of " + post.title + ": " + message);
     }
@@ -840,17 +745,17 @@ function error(c:Context): Response {
 }
 
 app.post("/internal/onAppInstall", (c) => {
-  console.log("\r\n\r\napp installed!")
+  console.log("\r\n\r\napp installed!");
   return ok(c);
 });
 
 app.post("/internal/onAppUpgrade", (c) => {
-  console.log("\r\n\r\napp upgraded!")
+  console.log("\r\n\r\napp upgraded!");
   return ok(c);
 });
 
 
 app.post('/api/whatever', (c) => {
-  console.log("\r\n\r\ncustom post thing fired")
+  console.log("\r\n\r\ncustom post thing fired");
   return ok(c);
 });

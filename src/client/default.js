@@ -17,7 +17,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         method: 'GET'
     });
     const subs = await subsFetch.json();
-    let introMessage = "StereomancerApp can convert your posts for you to make them viewable by people who prefer r/" + subs[0] + ", and then post them here for you <strong>with your account</strong>. Tap a \"Convert\" button to convert a post. The post will look just like you made it and you will receive all the karma and comments it generates. Please note: the Reddit developer platform (Devvit) requires explicit permission every time for a post to be made by StereomancerBot using your account.";
+    let introMessage = "StereomancerApp can convert your posts for you to make them viewable by people who prefer r/" + subs[0] + ", and then post them here for you <strong>with your account</strong>. Tap a \"Convert\" button to convert a post. The post will look just like you made it and you will receive all the karma and comments it generates. Please note: the Reddit developer platform (Devvit) requires explicit permission every time for a post to be made by StereomancerApp using your account.";
     document.getElementById('introMessage').innerHTML = introMessage;
 
     const table = document.getElementById('postsTable');

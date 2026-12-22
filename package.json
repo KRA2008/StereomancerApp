@@ -9,7 +9,7 @@
     "build:watch": "vite build --watch",
     "clean": "rm -rf dist",
     "deploy": "npm run test && devvit upload",
-    "dev": "devvit playtest h84fs78FSDh83fsH87sf7",
+    "dev": "devvit playtest stereomancerapp_dev",
     "launch": "devvit publish",
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
     "prettier": "prettier --write .",
