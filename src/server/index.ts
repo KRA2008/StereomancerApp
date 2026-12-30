@@ -48,33 +48,32 @@ app.post("/internal/toggleFlairToWipe", async (c) => {
     subredditName: context.subredditName,
     limit: 1000
   });
-  const posts = await postsToClean.all();
-  console.log("post count: " + posts.length);
   for await (const post of postsToClean) {
     if (post.authorName === context.appSlug &&
         !post.title.includes("spoiler")) {
-      //console.log("found my post, deleting " + post.title)
+      console.log("found my post, deleting " + post.title)
       await post.delete();
     } else {
-      //console.log("found your post, keeping " + post.title);
+      console.log("found your post, keeping " + post.title);
       //var comments = await (post.comments).all();
       //console.log("comment count: " + comments.length);
       for await (const comment of post.comments) {
         //console.log("comment author: " + comment.authorName + ", body: " + comment.body);
         if (comment.authorName === context.appSlug) {
-          //console.log("found my comment, deleting " + comment.body)
+          console.log("found my comment, deleting " + comment.body)
           await comment.delete();
         } else {
-          //console.log("found your comment, keeping " + comment.body);
+          console.log("found your comment, keeping " + comment.body);
         }
       }
     }
   }
 
-  await redis.del("KRA2008");
-  await redis.del("kra2008");
-  await redis.del("stereomancerbot");
-  await redis.del("StereomancerBot");
+  // console.log("cleaning up redis")
+  // await redis.del("KRA2008");
+  // await redis.del("kra2008");
+  // await redis.del("stereomancerbot");
+  // await redis.del("StereomancerBot");
 
   await recreateTriggerPost();
 
@@ -272,8 +271,7 @@ async function findOrCreateReplyPostInThisSub(): Promise<void> {
       title: replyPostTitle,
       entry:"default",
       styles: {
-        backgroundColor: '#FFFFFFFF',
-        backgroundColorDark: '#0B1416FF'
+        backgroundColor: '#FFFFFFFF'
       },
     });
     await redis.hSet(context.subredditName + replyPostKeySuffix,{id:replyPost.id});
@@ -584,11 +582,15 @@ async function recreateTriggerPost(): Promise<void> {
     subredditName: context.subredditName,
     limit: 1000
   });
+  console.log("looking for trigger post");
   for await (const post of postsToClean) {
     if (post.title === "trigger") {
+      console.log("deleting old trigger");
       await post.delete();
     }
   }
+
+  console.log("creating new trigger");
   await reddit.submitPost({
     subredditName: context.subredditName,
     title: "trigger",

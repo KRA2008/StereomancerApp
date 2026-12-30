@@ -1,14 +1,33 @@
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background-color: #000000;
+  padding:20px;
 }
 
 table {
-  border-collapse: collapse; /* Merges adjacent cell borders into a single line */
+  border-collapse: collapse;
   width: 100%;
 }
 
 th, td {
-  border: 1px solid #333; /* Creates the visible gridlines */
+  border: 1px solid #333;
   padding: 8px;
   text-align: left;
+}
+
+body, th, td, p, button {
+  font-size:1.25rem;
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+button {
+  border-radius: 8px;
+  background-color: #333;
+  padding:10px;
+}
+
+@media (max-width: 480px) {
+  button {
+    padding: 80px;
+  }
 }
